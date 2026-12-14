@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpenCheck, CalendarCheck2, Map, Moon, Settings, ShieldAlert, Sun } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpenCheck, CalendarCheck2, Cloud, CloudOff, Map, Moon, RefreshCw, Settings, ShieldAlert, Sun } from 'lucide-react';
 import type { Question, ReviewRating, RoadmapNode, UserSettings, UserState } from './types/grammar';
 import { ALL_QUESTIONS } from './data/questions';
 import { ROADMAP_NODES } from './data/roadmap';
 import { getLocalDateKey, isActiveMistake, updateSchedule } from './engine/scheduler';
 import { createInitialState, loadUserState, saveUserState } from './storage/db';
+import { isSyncConfigured, mergeStates, syncWithSupabase } from './storage/supabaseSync';
 import { TodayPage } from './pages/TodayPage';
 import { RoadmapPage } from './pages/RoadmapPage';
 import { MistakesPage } from './pages/MistakesPage';
@@ -23,6 +24,47 @@ export function App() {
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<NavTab>('today');
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [dirtySeq, setDirtySeq] = useState(0);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'ok' | 'err'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+  const syncInFlightRef = useRef(false);
+  const pendingSyncRef = useRef(false);
+  const didStartupSyncRef = useRef(false);
+
+  const runAutoSync = useCallback(async () => {
+    const snapshot = latestStateRef.current;
+    if (!snapshot.settings.autoSync || !isSyncConfigured(snapshot.settings)) return;
+    if (syncInFlightRef.current) {
+      pendingSyncRef.current = true;
+      return;
+    }
+    syncInFlightRef.current = true;
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const res = await syncWithSupabase(snapshot);
+      if (res.ok) {
+        setState((latest) =>
+          res.remotePayload
+            ? mergeStates(latest, res.remotePayload)
+            : { ...latest, lastSyncedAt: Date.now() },
+        );
+        setSyncStatus('ok');
+      } else {
+        setSyncStatus('err');
+        setSyncError(res.message);
+      }
+    } finally {
+      syncInFlightRef.current = false;
+      if (pendingSyncRef.current) {
+        pendingSyncRef.current = false;
+        void runAutoSync();
+      }
+    }
+  }, []);
 
   useEffect(() => {
     void loadUserState().then((loaded) => {
@@ -35,6 +77,36 @@ export function App() {
     if (!hydrated) return;
     void saveUserState(state);
   }, [state, hydrated]);
+
+  // Auto-pull & merge once after initial hydration
+  useEffect(() => {
+    if (!hydrated || didStartupSyncRef.current) return;
+    didStartupSyncRef.current = true;
+    void runAutoSync();
+  }, [hydrated, runAutoSync]);
+
+  // Debounced auto-push/merge after local learning changes
+  useEffect(() => {
+    if (!hydrated || dirtySeq === 0) return;
+    const timer = window.setTimeout(() => {
+      void runAutoSync();
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, dirtySeq, runAutoSync]);
+
+  // Auto-sync when returning to the browser tab/app
+  useEffect(() => {
+    if (!hydrated) return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const last = latestStateRef.current.lastSyncedAt ?? 0;
+      if (Date.now() - last > 15_000) {
+        void runAutoSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [hydrated, runAutoSync]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -69,6 +141,7 @@ export function App() {
         nodeUpdatedAt: { ...prev.nodeUpdatedAt, [nodeId]: Date.now() },
       };
     });
+    setDirtySeq((n) => n + 1);
   }, []);
 
   const handleToggleUnit = useCallback((unitId: string, enable: boolean) => {
@@ -88,6 +161,7 @@ export function App() {
         nodeUpdatedAt: nextTimes,
       };
     });
+    setDirtySeq((n) => n + 1);
   }, []);
 
   const handleMarkUpToNode = useCallback((targetNodeId: string) => {
@@ -99,8 +173,10 @@ export function App() {
       const set = new Set(prev.completedNodeIds);
       const nextTimes = { ...prev.nodeUpdatedAt };
       for (const nid of upToIds) {
-        set.add(nid);
-        nextTimes[nid] = now;
+        if (!set.has(nid)) {
+          set.add(nid);
+          nextTimes[nid] = now;
+        }
       }
       return {
         ...prev,
@@ -108,21 +184,28 @@ export function App() {
         nodeUpdatedAt: nextTimes,
       };
     });
+    setDirtySeq((n) => n + 1);
   }, []);
 
   const handleImportCheckedNodes = useCallback((nodeIds: string[]) => {
     const now = Date.now();
     setState((prev) => {
+      // Additive merge so importing an older markdown file never erases newer web progress.
+      const set = new Set(prev.completedNodeIds);
       const nextTimes = { ...prev.nodeUpdatedAt };
-      for (const n of ROADMAP_NODES) {
-        nextTimes[n.id] = now;
+      for (const nid of nodeIds) {
+        if (!set.has(nid)) {
+          set.add(nid);
+          nextTimes[nid] = now;
+        }
       }
       return {
         ...prev,
-        completedNodeIds: Array.from(new Set(nodeIds)),
+        completedNodeIds: Array.from(set),
         nodeUpdatedAt: nextTimes,
       };
     });
+    setDirtySeq((n) => n + 1);
   }, []);
 
   const handleAddAiQuestions = useCallback((newQuestions: Question[], _node: RoadmapNode) => {
@@ -130,15 +213,15 @@ export function App() {
       ...prev,
       customQuestions: [...prev.customQuestions, ...newQuestions],
     }));
+    setDirtySeq((n) => n + 1);
   }, []);
 
   const handleRecordAnswer = useCallback(
     (questionId: string, rating: ReviewRating, isRetry: boolean) => {
+      if (isRetry) return;
       const now = Date.now();
       const dateKey = getLocalDateKey(now);
       setState((prev) => {
-        if (isRetry) return prev;
-
         const nextCard = updateSchedule(prev.schedules[questionId], questionId, rating, now);
         const oldLog = prev.dailyLogs[dateKey] ?? { date: dateKey, total: 0, correct: 0 };
         const nextLog = {
@@ -152,9 +235,20 @@ export function App() {
           dailyLogs: { ...prev.dailyLogs, [dateKey]: nextLog },
         };
       });
+      setDirtySeq((n) => n + 1);
     },
     [],
   );
+
+  const syncConfigured = isSyncConfigured(state.settings);
+  const syncLabel =
+    syncStatus === 'syncing'
+      ? '云端同步中...'
+      : syncStatus === 'err'
+        ? '同步失败'
+        : state.lastSyncedAt
+          ? `已同步 ${new Date(state.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : '点击云同步';
 
   const activeMistakesCount = combinedQuestions.filter((q) =>
     isActiveMistake(state.schedules[q.id]),
@@ -264,6 +358,36 @@ export function App() {
             </div>
           </div>
 
+          {syncConfigured && (
+            <button
+              type="button"
+              onClick={() => {
+                if (syncStatus === 'err') setTab('settings');
+                else void runAutoSync();
+              }}
+              title={syncError ?? '点击立即双向同步'}
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer"
+              style={{
+                borderColor: syncStatus === 'err' ? 'var(--semantic-err)' : 'var(--border-hairline)',
+                color:
+                  syncStatus === 'err'
+                    ? 'var(--semantic-err)'
+                    : syncStatus === 'ok' || state.lastSyncedAt
+                      ? 'var(--semantic-ok)'
+                      : 'var(--ink-secondary)',
+              }}
+            >
+              {syncStatus === 'syncing' ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : syncStatus === 'err' ? (
+                <CloudOff className="h-3.5 w-3.5" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5" />
+              )}
+              <span>{syncLabel}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
@@ -297,17 +421,49 @@ export function App() {
             语法伴读刷题室
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            handleUpdateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' })
-          }
-          aria-label="切换主题"
-          className="rounded-lg border p-1.5"
-          style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-secondary)' }}
-        >
-          {state.settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-2">
+          {syncConfigured && (
+            <button
+              type="button"
+              onClick={() => {
+                if (syncStatus === 'err') setTab('settings');
+                else void runAutoSync();
+              }}
+              aria-label={syncLabel}
+              title={syncError ?? syncLabel}
+              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+              style={{
+                borderColor: syncStatus === 'err' ? 'var(--semantic-err)' : 'var(--border-hairline)',
+                color:
+                  syncStatus === 'err'
+                    ? 'var(--semantic-err)'
+                    : syncStatus === 'ok' || state.lastSyncedAt
+                      ? 'var(--semantic-ok)'
+                      : 'var(--ink-secondary)',
+              }}
+            >
+              {syncStatus === 'syncing' ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : syncStatus === 'err' ? (
+                <CloudOff className="h-3.5 w-3.5" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5" />
+              )}
+              <span>{syncStatus === 'syncing' ? '同步中' : syncStatus === 'err' ? '失败' : '已同步'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              handleUpdateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' })
+            }
+            aria-label="切换主题"
+            className="rounded-lg border p-1.5"
+            style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-secondary)' }}
+          >
+            {state.settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}

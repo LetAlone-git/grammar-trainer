@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildStudyQueue, isActiveMistake, isClearedMistake, updateSchedule } from './scheduler';
 import { gradeCloze, gradeSelection } from './grader';
-import { mergeStates } from '../storage/supabaseSync';
+import { isSyncConfigured, mergeStates } from '../storage/supabaseSync';
 import { createInitialState, resetLearningProgress } from '../storage/db';
 import { parseObsidianRoadmapProgress } from '../utils/obsidianRoadmapSync';
 import { validateGeneratedQuestions } from './aiGenerator';
@@ -187,5 +187,51 @@ describe('grader, Obsidian roadmap parser, AI validator & cloud merge', () => {
     const resetWithAi = resetLearningProgress(state, { clearCustomQuestions: true });
     expect(resetWithAi.customQuestions).toEqual([]);
     expect(resetWithAi.settings.aiApiKey).toBe('secret-key');
+  });
+
+  it('prevents stale pre-reset data from resurrecting after a remote reset', () => {
+    const stalePhone = createInitialState();
+    stalePhone.completedNodeIds = ['U0-S1', 'U1-S1'];
+    stalePhone.nodeUpdatedAt = { 'U0-S1': 1000, 'U1-S1': 1500 };
+    stalePhone.schedules['Q1'] = updateSchedule(undefined, 'Q1', 'good', 1500);
+    stalePhone.dailyLogs['2026-12-14'] = { date: '2026-12-14', total: 8, correct: 7 };
+
+    const mergedAfterReset = mergeStates(stalePhone, {
+      completedNodeIds: [],
+      nodeUpdatedAt: {},
+      schedules: {},
+      dailyLogs: {},
+      resetAt: 2000,
+    });
+    expect(mergedAfterReset.completedNodeIds).toEqual([]);
+    expect(mergedAfterReset.schedules).toEqual({});
+    expect(mergedAfterReset.dailyLogs).toEqual({});
+    expect(mergedAfterReset.resetAt).toBe(2000);
+
+    // Post-reset progress strictly newer than resetAt survives
+    const afterNewStudy = mergeStates(mergedAfterReset, {
+      completedNodeIds: ['U0-S1'],
+      nodeUpdatedAt: { 'U0-S1': 3000 },
+      schedules: { Q2: updateSchedule(undefined, 'Q2', 'good', 3000) },
+      dailyLogs: { '2026-12-14': { date: '2026-12-14', total: 1, correct: 1 } },
+      resetAt: 2000,
+    });
+    expect(afterNewStudy.completedNodeIds).toEqual(['U0-S1']);
+    expect(afterNewStudy.schedules['Q2']).toBeDefined();
+    expect(afterNewStudy.dailyLogs['2026-12-14'].total).toBe(1);
+  });
+
+  it('detects complete Supabase sync configuration', () => {
+    const s = createInitialState().settings;
+    expect(isSyncConfigured(s)).toBe(false);
+    expect(
+      isSyncConfigured({
+        ...s,
+        supabaseUrl: 'https://abc.supabase.co',
+        supabaseAnonKey: 'anon',
+        syncProfileId: 'me',
+        syncPasscode: 'long-secret-pass',
+      }),
+    ).toBe(true);
   });
 });

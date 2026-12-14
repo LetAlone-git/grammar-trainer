@@ -130,6 +130,7 @@ export interface UserSettings {
   dailyGoal: number;
   quickTapOnly: boolean;
   theme: 'light' | 'dark' | 'system';
+  autoSync: boolean;
   supabaseUrl: string;
   supabaseAnonKey: string;
   syncProfileId: string;
@@ -149,4 +150,5 @@ export interface UserState {
   customQuestions: Question[];
   settings: UserSettings;
   lastSyncedAt: number | null;
+  resetAt?: number;
 }

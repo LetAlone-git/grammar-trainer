@@ -1,5 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
-import type { CardSchedule, DailyActivity, Question, UserState } from '../types/grammar';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { CardSchedule, DailyActivity, Question, UserSettings, UserState } from '../types/grammar';
 import { NODE_MAP } from '../data/roadmap';
 
 export interface SyncPayload {
@@ -8,9 +8,49 @@ export interface SyncPayload {
   schedules: Record<string, CardSchedule>;
   dailyLogs: Record<string, DailyActivity>;
   customQuestions?: Question[];
+  resetAt?: number;
+}
+
+export function isSyncConfigured(settings: UserSettings): boolean {
+  return Boolean(
+    settings.supabaseUrl.trim() &&
+    settings.supabaseAnonKey.trim() &&
+    settings.syncProfileId.trim() &&
+    settings.syncPasscode.trim(),
+  );
+}
+
+export function toSyncPayload(state: UserState): SyncPayload {
+  return {
+    completedNodeIds: state.completedNodeIds,
+    nodeUpdatedAt: state.nodeUpdatedAt,
+    schedules: state.schedules,
+    dailyLogs: state.dailyLogs,
+    customQuestions: state.customQuestions,
+    ...(state.resetAt ? { resetAt: state.resetAt } : {}),
+  };
+}
+
+function hasActivityAfter(
+  nodeUpdatedAt: Record<string, number> | undefined,
+  schedules: Record<string, CardSchedule> | undefined,
+  cutoff: number,
+): boolean {
+  if (cutoff <= 0) return true;
+  for (const ts of Object.values(nodeUpdatedAt ?? {})) {
+    if (ts > cutoff) return true;
+  }
+  for (const card of Object.values(schedules ?? {})) {
+    if (card.updatedAt > cutoff) return true;
+  }
+  return false;
 }
 
 export function mergeStates(local: UserState, remote: SyncPayload): UserState {
+  const localResetAt = local.resetAt ?? 0;
+  const remoteResetAt = remote.resetAt ?? 0;
+  const effectiveResetAt = Math.max(localResetAt, remoteResetAt);
+
   const localCompleted = new Set(local.completedNodeIds.filter((id) => Boolean(NODE_MAP[id])));
   const remoteCompleted = new Set((remote.completedNodeIds ?? []).filter((id) => Boolean(NODE_MAP[id])));
   const allNodeIds = new Set([
@@ -25,8 +65,14 @@ export function mergeStates(local: UserState, remote: SyncPayload): UserState {
 
   for (const nid of allNodeIds) {
     if (!NODE_MAP[nid]) continue;
-    const lt = local.nodeUpdatedAt?.[nid] ?? (localCompleted.has(nid) ? 1 : 0);
-    const rt = remote.nodeUpdatedAt?.[nid] ?? (remoteCompleted.has(nid) ? 1 : 0);
+    const rawLt = local.nodeUpdatedAt?.[nid] ?? (localCompleted.has(nid) ? 1 : 0);
+    const rawRt = remote.nodeUpdatedAt?.[nid] ?? (remoteCompleted.has(nid) ? 1 : 0);
+
+    // Ignore stale node updates created before the latest explicit reset.
+    const lt = rawLt > effectiveResetAt ? rawLt : 0;
+    const rt = rawRt > effectiveResetAt ? rawRt : 0;
+    if (lt === 0 && rt === 0) continue;
+
     if (rt > lt) {
       if (remoteCompleted.has(nid)) mergedCompleted.push(nid);
       mergedNodeUpdatedAt[nid] = rt;
@@ -36,19 +82,37 @@ export function mergeStates(local: UserState, remote: SyncPayload): UserState {
     }
   }
 
-  const mergedSchedules: Record<string, CardSchedule> = { ...local.schedules };
-  for (const [qid, remoteCard] of Object.entries(remote.schedules ?? {})) {
-    const localCard = mergedSchedules[qid];
-    if (!localCard || remoteCard.updatedAt > localCard.updatedAt) {
-      mergedSchedules[qid] = remoteCard;
+  const mergedSchedules: Record<string, CardSchedule> = {};
+  const allQuestionIds = new Set([
+    ...Object.keys(local.schedules ?? {}),
+    ...Object.keys(remote.schedules ?? {}),
+  ]);
+  for (const qid of allQuestionIds) {
+    const lCard = local.schedules?.[qid];
+    const rCard = remote.schedules?.[qid];
+    const validLocal = lCard && lCard.updatedAt > effectiveResetAt ? lCard : undefined;
+    const validRemote = rCard && rCard.updatedAt > effectiveResetAt ? rCard : undefined;
+    if (validLocal && validRemote) {
+      mergedSchedules[qid] = validRemote.updatedAt > validLocal.updatedAt ? validRemote : validLocal;
+    } else if (validRemote) {
+      mergedSchedules[qid] = validRemote;
+    } else if (validLocal) {
+      mergedSchedules[qid] = validLocal;
     }
   }
 
-  const mergedLogs: Record<string, DailyActivity> = { ...local.dailyLogs };
-  for (const [date, rLog] of Object.entries(remote.dailyLogs ?? {})) {
-    const lLog = mergedLogs[date];
-    if (!lLog || rLog.total > lLog.total) {
-      mergedLogs[date] = rLog;
+  const useLocalLogs =
+    remoteResetAt <= localResetAt || hasActivityAfter(local.nodeUpdatedAt, local.schedules, remoteResetAt);
+  const useRemoteLogs =
+    localResetAt <= remoteResetAt || hasActivityAfter(remote.nodeUpdatedAt, remote.schedules, localResetAt);
+
+  const mergedLogs: Record<string, DailyActivity> = useLocalLogs ? { ...local.dailyLogs } : {};
+  if (useRemoteLogs) {
+    for (const [date, rLog] of Object.entries(remote.dailyLogs ?? {})) {
+      const lLog = mergedLogs[date];
+      if (!lLog || rLog.total > lLog.total) {
+        mergedLogs[date] = rLog;
+      }
     }
   }
 
@@ -66,54 +130,56 @@ export function mergeStates(local: UserState, remote: SyncPayload): UserState {
     dailyLogs: mergedLogs,
     customQuestions: Array.from(customMap.values()),
     lastSyncedAt: Date.now(),
+    ...(effectiveResetAt > 0 ? { resetAt: effectiveResetAt } : { resetAt: undefined }),
   };
 }
 
-export async function syncWithSupabase(local: UserState): Promise<{
-  ok: boolean;
-  mergedState?: UserState;
-  message: string;
-}> {
-  const { supabaseUrl, supabaseAnonKey, syncProfileId, syncPasscode } = local.settings;
+function resolveClient(settings: UserSettings):
+  | { ok: true; client: SupabaseClient; compositeKey: string }
+  | { ok: false; message: string } {
+  const { supabaseUrl, supabaseAnonKey, syncProfileId, syncPasscode } = settings;
   if (!supabaseUrl.trim() || !supabaseAnonKey.trim()) {
     return { ok: false, message: '请先在设置中填写 Supabase URL 与 Anon Key' };
   }
   if (!syncProfileId.trim() || !syncPasscode.trim()) {
     return { ok: false, message: '请填写同步档案名与个人同步口令' };
   }
+  const client = createClient(supabaseUrl.trim(), supabaseAnonKey.trim());
+  const compositeKey = `${syncProfileId.trim()}::${syncPasscode.trim()}`;
+  return { ok: true, client, compositeKey };
+}
+
+export async function syncWithSupabase(local: UserState): Promise<{
+  ok: boolean;
+  mergedState?: UserState;
+  remotePayload?: SyncPayload;
+  message: string;
+}> {
+  const resolved = resolveClient(local.settings);
+  if (!resolved.ok) return resolved;
 
   try {
-    const client = createClient(supabaseUrl.trim(), supabaseAnonKey.trim());
-    const compositeKey = `${syncProfileId.trim()}::${syncPasscode.trim()}`;
-
-    const { data, error } = await client
+    const { data, error } = await resolved.client
       .from('grammar_progress')
       .select('payload')
-      .eq('profile_key', compositeKey)
+      .eq('profile_key', resolved.compositeKey)
       .maybeSingle();
 
     if (error) {
       return { ok: false, message: `拉取云端失败：${error.message}` };
     }
 
-    const merged = data?.payload
-      ? mergeStates(local, data.payload as SyncPayload)
+    const remotePayload = data?.payload ? (data.payload as SyncPayload) : undefined;
+    const merged = remotePayload
+      ? mergeStates(local, remotePayload)
       : { ...local, lastSyncedAt: Date.now() };
 
-    const payloadToPush: SyncPayload = {
-      completedNodeIds: merged.completedNodeIds,
-      nodeUpdatedAt: merged.nodeUpdatedAt,
-      schedules: merged.schedules,
-      dailyLogs: merged.dailyLogs,
-      customQuestions: merged.customQuestions,
-    };
-
-    const { error: upsertError } = await client
+    const { error: upsertError } = await resolved.client
       .from('grammar_progress')
       .upsert(
         {
-          profile_key: compositeKey,
-          payload: payloadToPush,
+          profile_key: resolved.compositeKey,
+          payload: toSyncPayload(merged),
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'profile_key' },
@@ -123,7 +189,96 @@ export async function syncWithSupabase(local: UserState): Promise<{
       return { ok: false, message: `写入云端失败：${upsertError.message}` };
     }
 
-    return { ok: true, mergedState: merged, message: '云端双向同步成功' };
+    return { ok: true, mergedState: merged, remotePayload, message: '云端双向同步成功' };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `同步异常：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function pushStateToSupabase(local: UserState): Promise<{
+  ok: boolean;
+  updatedState?: UserState;
+  message: string;
+}> {
+  const resolved = resolveClient(local.settings);
+  if (!resolved.ok) return resolved;
+
+  try {
+    const { error: upsertError } = await resolved.client
+      .from('grammar_progress')
+      .upsert(
+        {
+          profile_key: resolved.compositeKey,
+          payload: toSyncPayload(local),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'profile_key' },
+      );
+
+    if (upsertError) {
+      return { ok: false, message: `覆盖云端失败：${upsertError.message}` };
+    }
+
+    return {
+      ok: true,
+      updatedState: { ...local, lastSyncedAt: Date.now() },
+      message: '已将本端进度强制覆盖到云端',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `同步异常：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function pullStateFromSupabase(local: UserState): Promise<{
+  ok: boolean;
+  pulledState?: UserState;
+  message: string;
+}> {
+  const resolved = resolveClient(local.settings);
+  if (!resolved.ok) return resolved;
+
+  try {
+    const { data, error } = await resolved.client
+      .from('grammar_progress')
+      .select('payload')
+      .eq('profile_key', resolved.compositeKey)
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, message: `拉取云端失败：${error.message}` };
+    }
+    if (!data?.payload) {
+      return { ok: false, message: '云端暂无该档案的数据记录' };
+    }
+
+    const remote = data.payload as SyncPayload;
+    const validCompleted = Array.from(
+      new Set((remote.completedNodeIds ?? []).filter((id) => Boolean(NODE_MAP[id]))),
+    );
+    const validCustom = (remote.customQuestions ?? []).filter(
+      (q) => q && typeof q.id === 'string' && Boolean(NODE_MAP[q.nodeId]),
+    );
+
+    return {
+      ok: true,
+      pulledState: {
+        ...local,
+        completedNodeIds: validCompleted,
+        nodeUpdatedAt: remote.nodeUpdatedAt ?? {},
+        schedules: remote.schedules ?? {},
+        dailyLogs: remote.dailyLogs ?? {},
+        customQuestions: validCustom,
+        lastSyncedAt: Date.now(),
+        resetAt: typeof remote.resetAt === 'number' ? remote.resetAt : undefined,
+      },
+      message: '已从云端拉取并覆盖本端进度',
+    };
   } catch (err) {
     return {
       ok: false,
@@ -136,11 +291,7 @@ export function exportStateJson(state: UserState): string {
   const safeExport: SyncPayload & { exportedAt: string; version: number } = {
     version: state.version,
     exportedAt: new Date().toISOString(),
-    completedNodeIds: state.completedNodeIds,
-    nodeUpdatedAt: state.nodeUpdatedAt,
-    schedules: state.schedules,
-    dailyLogs: state.dailyLogs,
-    customQuestions: state.customQuestions,
+    ...toSyncPayload(state),
   };
   return JSON.stringify(safeExport, null, 2);
 }
@@ -156,5 +307,6 @@ export function parseImportJson(raw: string): SyncPayload {
     schedules: parsed.schedules ?? {},
     dailyLogs: parsed.dailyLogs ?? {},
     customQuestions: Array.isArray(parsed.customQuestions) ? parsed.customQuestions : [],
+    ...(typeof parsed.resetAt === 'number' ? { resetAt: parsed.resetAt } : {}),
   };
 }

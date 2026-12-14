@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   dailyGoal: 20,
   quickTapOnly: false,
   theme: 'light',
+  autoSync: true,
   supabaseUrl: import.meta.env?.VITE_SUPABASE_URL ?? '',
   supabaseAnonKey: import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '',
   syncProfileId: 'my-grammar-profile',
@@ -54,6 +55,7 @@ export function resetLearningProgress(
     ...initial,
     customQuestions: options.clearCustomQuestions ? [] : state.customQuestions,
     settings: { ...state.settings },
+    resetAt: Date.now(),
   };
 }
 
@@ -98,6 +100,7 @@ function hydrateState(raw: Partial<UserState> | null | undefined): UserState {
       supabaseAnonKey: raw.settings?.supabaseAnonKey || DEFAULT_SETTINGS.supabaseAnonKey,
     },
     lastSyncedAt: typeof raw.lastSyncedAt === 'number' ? raw.lastSyncedAt : null,
+    resetAt: typeof raw.resetAt === 'number' ? raw.resetAt : undefined,
   };
 }
 

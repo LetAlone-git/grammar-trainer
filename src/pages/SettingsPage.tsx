@@ -1,9 +1,16 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Cloud, Download, Moon, RefreshCw, RotateCcw, Sparkles, Sun, Upload } from 'lucide-react';
+import { AlertTriangle, Cloud, CloudDownload, CloudUpload, Download, Moon, RefreshCw, RotateCcw, Sparkles, Sun, Upload } from 'lucide-react';
 import type { UserSettings, UserState } from '../types/grammar';
 import { isActiveMistake } from '../engine/scheduler';
 import { resetLearningProgress } from '../storage/db';
-import { exportStateJson, parseImportJson, syncWithSupabase } from '../storage/supabaseSync';
+import {
+  exportStateJson,
+  isSyncConfigured,
+  parseImportJson,
+  pullStateFromSupabase,
+  pushStateToSupabase,
+  syncWithSupabase,
+} from '../storage/supabaseSync';
 
 interface SettingsPageProps {
   state: UserState;
@@ -16,9 +23,12 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [clearAiQuestions, setClearAiQuestions] = useState(false);
-  const [resetMsg, setResetMsg] = useState<string | null>(null);
+  const [clearCloud, setClearCloud] = useState(true);
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const syncConfigured = isSyncConfigured(state.settings);
   const completedStepsCount = state.completedNodeIds.length;
   const practicedCount = Object.keys(state.schedules).length;
   const activeMistakesCount = Object.values(state.schedules).filter((s) => isActiveMistake(s)).length;
@@ -29,17 +39,43 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
     dailyLogsCount > 0 ||
     state.customQuestions.length > 0;
 
-  const handleConfirmReset = () => {
+  const handleConfirmReset = async () => {
+    setResetting(true);
     const next = resetLearningProgress(state, { clearCustomQuestions: clearAiQuestions });
     onReplaceState(next);
+    setStatusMsg(null);
+
+    if (syncConfigured && clearCloud) {
+      const res = await pushStateToSupabase(next);
+      setResetting(false);
+      setConfirmResetOpen(false);
+      setClearAiQuestions(false);
+      if (res.ok && res.updatedState) {
+        onReplaceState(res.updatedState);
+        setResetMsg({
+          type: 'ok',
+          text: clearAiQuestions
+            ? '已重置本地与云端学习进度、错题记录及 AI 加练题（API 与同步配置已保留）'
+            : '已重置本地与云端学习进度、刷题及错题记录（API、同步配置与 AI 加练题已保留）',
+        });
+      } else {
+        setResetMsg({
+          type: 'err',
+          text: `本地已重置，但清空云端失败：${res.message}`,
+        });
+      }
+      return;
+    }
+
+    setResetting(false);
     setConfirmResetOpen(false);
     setClearAiQuestions(false);
-    setStatusMsg(null);
-    setResetMsg(
-      clearAiQuestions
-        ? '已重置学习进度、刷题与错题记录及 AI 加练题（API 与同步配置已保留）'
-        : '已重置学习进度与刷题、错题记录（API、同步配置与 AI 加练题已保留）',
-    );
+    setResetMsg({
+      type: 'ok',
+      text: clearAiQuestions
+        ? '已重置本地学习进度、刷题与错题记录及 AI 加练题（API 与同步配置已保留）'
+        : '已重置本地学习进度与刷题、错题记录（API、同步配置与 AI 加练题已保留）',
+    });
   };
 
   const handleCloudSync = async () => {
@@ -49,6 +85,32 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
     setSyncing(false);
     if (res.ok && res.mergedState) {
       onReplaceState(res.mergedState);
+      setStatusMsg({ type: 'ok', text: res.message });
+    } else {
+      setStatusMsg({ type: 'err', text: res.message });
+    }
+  };
+
+  const handleForcePush = async () => {
+    setSyncing(true);
+    setStatusMsg(null);
+    const res = await pushStateToSupabase(state);
+    setSyncing(false);
+    if (res.ok && res.updatedState) {
+      onReplaceState(res.updatedState);
+      setStatusMsg({ type: 'ok', text: res.message });
+    } else {
+      setStatusMsg({ type: 'err', text: res.message });
+    }
+  };
+
+  const handleForcePull = async () => {
+    setSyncing(true);
+    setStatusMsg(null);
+    const res = await pullStateFromSupabase(state);
+    setSyncing(false);
+    if (res.ok && res.pulledState) {
+      onReplaceState(res.pulledState);
       setStatusMsg({ type: 'ok', text: res.message });
     } else {
       setStatusMsg({ type: 'err', text: res.message });
@@ -346,16 +408,62 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
           </label>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCloudSync}
-          disabled={syncing}
-          className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
-          style={{ backgroundColor: 'var(--accent-cobalt)' }}
+        <label
+          className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer"
+          style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
         >
-          <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-          <span>{syncing ? '正在双向合并同步...' : '立即双向同步'}</span>
-        </button>
+          <div>
+            <div className="font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              自动双向同步
+            </div>
+            <div style={{ color: 'var(--ink-muted)' }}>
+              打开/切回网页时自动拉取合并，勾选进度或答题后自动后台上传
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={state.settings.autoSync}
+            onChange={(e) => onUpdateSettings({ autoSync: e.target.checked })}
+            className="h-4 w-4 shrink-0"
+          />
+        </label>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCloudSync}
+            disabled={syncing}
+            className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: 'var(--accent-cobalt)' }}
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? '正在同步...' : '立即双向同步'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleForcePush}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-primary)' }}
+            title="丢弃云端差异，把当前这台设备的进度强制写入云端"
+          >
+            <CloudUpload className="h-3.5 w-3.5" />
+            <span>以本端覆盖云端</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleForcePull}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-50"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-primary)' }}
+            title="丢弃本端差异，直接拉取云端进度覆盖本端"
+          >
+            <CloudDownload className="h-3.5 w-3.5" />
+            <span>从云端拉取覆盖</span>
+          </button>
+        </div>
 
         {statusMsg && (
           <p
@@ -430,6 +538,7 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
               onClick={() => {
                 setResetMsg(null);
                 setClearAiQuestions(false);
+                setClearCloud(true);
                 setConfirmResetOpen(true);
               }}
               disabled={!hasResettableData}
@@ -473,6 +582,18 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
               </div>
             </div>
 
+            {syncConfigured && (
+              <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={clearCloud}
+                  onChange={(e) => setClearCloud(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded"
+                />
+                <span>同时清空云端同步进度（推荐，防止自动同步把旧进度拉回）</span>
+              </label>
+            )}
+
             {state.customQuestions.length > 0 && (
               <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
                 <input
@@ -488,11 +609,12 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="button"
+                disabled={resetting}
                 onClick={() => {
                   setConfirmResetOpen(false);
                   setClearAiQuestions(false);
                 }}
-                className="rounded-lg border px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                className="rounded-lg border px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-strong)',
@@ -503,19 +625,25 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
               </button>
               <button
                 type="button"
-                onClick={handleConfirmReset}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer hover:opacity-90"
+                disabled={resetting}
+                onClick={() => void handleConfirmReset()}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer hover:opacity-90 disabled:opacity-50"
                 style={{ backgroundColor: 'var(--semantic-err)' }}
               >
-                确认重置
+                {resetting ? '正在重置...' : '确认重置'}
               </button>
             </div>
           </div>
         )}
 
         {resetMsg && (
-          <p className="text-xs font-medium" style={{ color: 'var(--semantic-ok)' }}>
-            {resetMsg}
+          <p
+            className="text-xs font-medium"
+            style={{
+              color: resetMsg.type === 'ok' ? 'var(--semantic-ok)' : 'var(--semantic-err)',
+            }}
+          >
+            {resetMsg.text}
           </p>
         )}
       </div>
