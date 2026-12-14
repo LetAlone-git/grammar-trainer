@@ -1,6 +1,6 @@
-import { BookMarked, Flame, Play, Smartphone, Sparkles, Target } from 'lucide-react';
+import { BarChart3, BookMarked, Flame, Library, Play, Smartphone, Sparkles, Star, Target } from 'lucide-react';
 import type { Question, UserState } from '../types/grammar';
-import { ROADMAP_NODES } from '../data/roadmap';
+import { ROADMAP_NODES, ROADMAP_UNITS } from '../data/roadmap';
 import { buildStudyQueue, getLocalDateKey, isActiveMistake } from '../engine/scheduler';
 
 interface TodayPageProps {
@@ -10,6 +10,7 @@ interface TodayPageProps {
   onToggleQuickTap: () => void;
   onGoRoadmap: () => void;
   onGoMistakes: () => void;
+  onOpenBank: (filter?: 'all' | 'starred') => void;
 }
 
 export function TodayPage({
@@ -19,6 +20,7 @@ export function TodayPage({
   onToggleQuickTap,
   onGoRoadmap,
   onGoMistakes,
+  onOpenBank,
 }: TodayPageProps) {
   const todayKey = getLocalDateKey();
   const todayLog = state.dailyLogs[todayKey] ?? { date: todayKey, total: 0, correct: 0 };
@@ -35,6 +37,22 @@ export function TodayPage({
   const activeMistakesCount = questions.filter((q) => isActiveMistake(state.schedules[q.id])).length;
   const masteredCount = Object.values(state.schedules).filter((s) => s.status === 'mastered').length;
   const hasUnlockedAny = state.completedNodeIds.length > 0;
+  const starredSet = new Set(state.starredQuestionIds);
+  const starredCount = questions.filter((q) => starredSet.has(q.id)).length;
+
+  const unitDiagnostics = ROADMAP_UNITS.map((unit) => {
+    const unitQs = questions.filter((q) => q.unitId === unit.id);
+    const practiced = unitQs.filter((q) => Boolean(state.schedules[q.id])).length;
+    const mastered = unitQs.filter((q) => state.schedules[q.id]?.status === 'mastered').length;
+    const mistakes = unitQs.filter((q) => isActiveMistake(state.schedules[q.id])).length;
+    return {
+      unit,
+      total: unitQs.length,
+      practiced,
+      mastered,
+      mistakes,
+    };
+  });
 
   const last7Days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(Date.now() - (6 - i) * 24 * 60 * 60 * 1000);
@@ -61,19 +79,66 @@ export function TodayPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleQuickTap}
-          className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer"
-          style={{
-            backgroundColor: state.settings.quickTapOnly ? 'var(--accent-cobalt-soft)' : 'var(--bg-surface)',
-            borderColor: state.settings.quickTapOnly ? 'var(--accent-cobalt)' : 'var(--border-strong)',
-            color: state.settings.quickTapOnly ? 'var(--accent-cobalt)' : 'var(--ink-secondary)',
-          }}
-        >
-          <Smartphone className="h-3.5 w-3.5" />
-          <span>极速纯选模式：{state.settings.quickTapOnly ? '已开启（零打字）' : '关闭（含填空）'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenBank('all')}
+            className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer hover:opacity-85"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            <Library className="h-3.5 w-3.5" style={{ color: 'var(--accent-cobalt)' }} />
+            <span>查看全部题库 ({questions.length})</span>
+          </button>
+
+          {starredCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const res = buildStudyQueue({
+                  questions,
+                  completedNodeIds: state.completedNodeIds,
+                  schedules: state.schedules,
+                  limit: Math.max(20, starredCount),
+                  quickTapOnly: state.settings.quickTapOnly,
+                  starredIds: starredSet,
+                  starredOnly: true,
+                });
+                if (res.queue.length > 0) {
+                  onStartQueue(`我的收藏专项 (${res.queue.length} 题)`, res.queue);
+                } else {
+                  onOpenBank('starred');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--semantic-warn-soft)',
+                borderColor: 'var(--semantic-warn)',
+                color: 'var(--semantic-warn)',
+              }}
+            >
+              <Star className="h-3.5 w-3.5 fill-current" />
+              <span>刷收藏 ({starredCount})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleQuickTap}
+            className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer"
+            style={{
+              backgroundColor: state.settings.quickTapOnly ? 'var(--accent-cobalt-soft)' : 'var(--bg-surface)',
+              borderColor: state.settings.quickTapOnly ? 'var(--accent-cobalt)' : 'var(--border-strong)',
+              color: state.settings.quickTapOnly ? 'var(--accent-cobalt)' : 'var(--ink-secondary)',
+            }}
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            <span>极速纯选：{state.settings.quickTapOnly ? '已开启' : '关闭'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Primary Hero Action Card */}
@@ -161,15 +226,19 @@ export function TodayPage({
           </div>
         </button>
 
-        <div className="surface-card rounded-xl p-4">
-          <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>已解锁题池</div>
+        <button
+          type="button"
+          onClick={() => onOpenBank('all')}
+          className="surface-card rounded-xl p-4 text-left transition-colors hover:border-[var(--accent-cobalt)] cursor-pointer"
+        >
+          <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>已解锁 / 全部题库</div>
           <div className="mt-1 text-xl font-bold tabular-nums" style={{ color: 'var(--ink-primary)' }}>
             {study.totalUnlockedCount}
             <span className="text-xs font-normal" style={{ color: 'var(--ink-muted)' }}>
               {' '}/ {questions.length}
             </span>
           </div>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -230,6 +299,85 @@ export function TodayPage({
                 <span className="text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                   {day.label}
                 </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 10-Unit Mastery Diagnostic */}
+      <div className="surface-card rounded-2xl p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            <BarChart3 className="h-4 w-4" style={{ color: 'var(--accent-cobalt)' }} />
+            <span>10 大单元掌握度诊断</span>
+          </div>
+          <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            浅蓝=已练 · 蓝绿=长效掌握 · 点击单元可巩固抽测
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {unitDiagnostics.map(({ unit, total, practiced, mastered, mistakes }) => {
+            const practicedPct = total > 0 ? Math.round((practiced / total) * 100) : 0;
+            const masteredPct = total > 0 ? Math.round((mastered / total) * 100) : 0;
+            return (
+              <div key={unit.id} className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {unit.title}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {mistakes > 0 && (
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--semantic-err-soft)',
+                          color: 'var(--semantic-err)',
+                        }}
+                      >
+                        {mistakes} 错题
+                      </span>
+                    )}
+                    <span className="tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                      {practiced}/{total}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = buildStudyQueue({
+                          questions,
+                          completedNodeIds: state.completedNodeIds,
+                          schedules: state.schedules,
+                          limit: 20,
+                          quickTapOnly: state.settings.quickTapOnly,
+                          unitId: unit.id,
+                        });
+                        if (res.queue.length > 0) {
+                          onStartQueue(`单元巩固 · ${unit.title}`, res.queue);
+                        }
+                      }}
+                      disabled={total === 0}
+                      className="rounded border px-2 py-0.5 text-[11px] font-medium cursor-pointer hover:opacity-85 disabled:opacity-40"
+                      style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-cobalt)' }}
+                    >
+                      巩固
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className="relative h-1.5 w-full overflow-hidden rounded-full"
+                  style={{ backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full"
+                    style={{ width: `${practicedPct}%`, backgroundColor: 'var(--accent-cobalt-border)' }}
+                  />
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full"
+                    style={{ width: `${masteredPct}%`, backgroundColor: 'var(--semantic-ok)' }}
+                  />
+                </div>
               </div>
             );
           })}

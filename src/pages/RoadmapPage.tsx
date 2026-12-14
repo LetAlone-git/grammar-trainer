@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Check, CheckCheck, ChevronDown, ChevronRight, FileUp, Loader2, Play, Sparkles } from 'lucide-react';
+import { BookOpen, Check, CheckCheck, ChevronDown, ChevronRight, FileUp, Library, Loader2, Play, Sparkles } from 'lucide-react';
 import type { BookLevel, Question, RoadmapNode, UserState } from '../types/grammar';
 import { BOOK_LABELS, ROADMAP_NODES, ROADMAP_UNITS } from '../data/roadmap';
 import { buildStudyQueue } from '../engine/scheduler';
@@ -15,6 +15,8 @@ interface RoadmapPageProps {
   onImportCheckedNodes: (nodeIds: string[]) => void;
   onAddAiQuestions: (newQuestions: Question[], node: RoadmapNode) => void;
   onDrillNode: (nodeId: string, title: string, queue: Question[]) => void;
+  onOpenNote: (file: string, section?: string) => void;
+  onOpenBank: () => void;
 }
 
 const BOOKS: BookLevel[] = ['beginner', 'intermediate', 'advanced'];
@@ -28,6 +30,8 @@ export function RoadmapPage({
   onImportCheckedNodes,
   onAddAiQuestions,
   onDrillNode,
+  onOpenNote,
+  onOpenBank,
 }: RoadmapPageProps) {
   const [activeBook, setActiveBook] = useState<BookLevel>('beginner');
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
@@ -98,6 +102,20 @@ export function RoadmapPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenBank}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            <Library className="h-3.5 w-3.5" style={{ color: 'var(--accent-cobalt)' }} />
+            <span>查看全部题库</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setOnlyUnchecked((v) => !v)}
@@ -182,6 +200,43 @@ export function RoadmapPage({
         })}
       </div>
 
+      {/* Book Mock Exam Bar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-hairline)',
+        }}
+      >
+        <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+          <strong style={{ color: 'var(--ink-primary)' }}>{BOOK_LABELS[activeBook].full}</strong>
+          <span className="ml-2" style={{ color: 'var(--ink-muted)' }}>
+            按本册全部单元均衡抽题，检验阶段掌握情况
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const res = buildStudyQueue({
+              questions,
+              completedNodeIds: state.completedNodeIds,
+              schedules: state.schedules,
+              limit: 30,
+              quickTapOnly: state.settings.quickTapOnly,
+              book: activeBook,
+            });
+            if (res.queue.length > 0) {
+              onDrillNode(activeBook, `${BOOK_LABELS[activeBook].name}综合自检 (${res.queue.length} 题)`, res.queue);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white cursor-pointer hover:opacity-90 shrink-0"
+          style={{ backgroundColor: 'var(--accent-cobalt)' }}
+        >
+          <Play className="h-3 w-3 fill-current" />
+          <span>{BOOK_LABELS[activeBook].name}综合自检 (30 题)</span>
+        </button>
+      </div>
+
       {/* Units list */}
       <div className="space-y-4">
         {unitsInBook.map((unit) => {
@@ -224,18 +279,47 @@ export function RoadmapPage({
                   </div>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => onToggleUnit(unit.id, !allDone)}
-                  className="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-                  style={{
-                    borderColor: allDone ? 'var(--semantic-ok)' : 'var(--border-strong)',
-                    backgroundColor: allDone ? 'var(--semantic-ok-soft)' : 'var(--bg-surface)',
-                    color: allDone ? 'var(--semantic-ok)' : 'var(--ink-secondary)',
-                  }}
-                >
-                  {allDone ? '已全选' : `全选 (${doneCount}/${allNodesInUnit.length})`}
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = buildStudyQueue({
+                        questions,
+                        completedNodeIds: state.completedNodeIds,
+                        schedules: state.schedules,
+                        limit: 20,
+                        quickTapOnly: state.settings.quickTapOnly,
+                        unitId: unit.id,
+                      });
+                      if (res.queue.length > 0) {
+                        onDrillNode(unit.id, `单元自测 · ${unit.title}`, res.queue);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer hover:opacity-85"
+                    style={{
+                      borderColor: 'var(--accent-cobalt-border)',
+                      backgroundColor: 'var(--accent-cobalt-soft)',
+                      color: 'var(--accent-cobalt)',
+                    }}
+                    title="从本单元抽取最多 20 题进行综合自测"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    <span>单元自测</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleUnit(unit.id, !allDone)}
+                    className="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+                    style={{
+                      borderColor: allDone ? 'var(--semantic-ok)' : 'var(--border-strong)',
+                      backgroundColor: allDone ? 'var(--semantic-ok-soft)' : 'var(--bg-surface)',
+                      color: allDone ? 'var(--semantic-ok)' : 'var(--ink-secondary)',
+                    }}
+                  >
+                    {allDone ? '已全选' : `全选 (${doneCount}/${allNodesInUnit.length})`}
+                  </button>
+                </div>
               </div>
 
               {isOpen && (
@@ -321,6 +405,20 @@ export function RoadmapPage({
                                 <span>学到这里</span>
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={() => onOpenNote(node.obsidianRef.file, node.obsidianRef.section)}
+                              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer hover:opacity-85"
+                              style={{
+                                borderColor: 'var(--border-strong)',
+                                color: 'var(--ink-secondary)',
+                              }}
+                              title={`查看伴读笔记：${node.obsidianRef.file}`}
+                            >
+                              <BookOpen className="h-3 w-3" />
+                              <span>笔记</span>
+                            </button>
 
                             <button
                               type="button"

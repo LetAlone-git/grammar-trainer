@@ -8,6 +8,9 @@ export interface SyncPayload {
   schedules: Record<string, CardSchedule>;
   dailyLogs: Record<string, DailyActivity>;
   customQuestions?: Question[];
+  deletedCustomIds?: string[];
+  starredQuestionIds?: string[];
+  starUpdatedAt?: Record<string, number>;
   resetAt?: number;
 }
 
@@ -27,6 +30,11 @@ export function toSyncPayload(state: UserState): SyncPayload {
     schedules: state.schedules,
     dailyLogs: state.dailyLogs,
     customQuestions: state.customQuestions,
+    ...(state.deletedCustomIds && state.deletedCustomIds.length > 0
+      ? { deletedCustomIds: state.deletedCustomIds }
+      : {}),
+    starredQuestionIds: state.starredQuestionIds,
+    starUpdatedAt: state.starUpdatedAt,
     ...(state.resetAt ? { resetAt: state.resetAt } : {}),
   };
 }
@@ -116,10 +124,43 @@ export function mergeStates(local: UserState, remote: SyncPayload): UserState {
     }
   }
 
+  const deletedSet = new Set<string>([
+    ...(local.deletedCustomIds ?? []),
+    ...(remote.deletedCustomIds ?? []),
+  ]);
   const customMap = new Map<string, Question>();
-  for (const q of local.customQuestions ?? []) customMap.set(q.id, q);
+  for (const q of local.customQuestions ?? []) {
+    if (!deletedSet.has(q.id)) customMap.set(q.id, q);
+  }
   for (const q of remote.customQuestions ?? []) {
-    if (q && q.id && NODE_MAP[q.nodeId]) customMap.set(q.id, q);
+    if (q && q.id && NODE_MAP[q.nodeId] && !deletedSet.has(q.id)) {
+      customMap.set(q.id, q);
+    }
+  }
+
+  const localStarred = new Set(local.starredQuestionIds ?? []);
+  const remoteStarred = new Set(remote.starredQuestionIds ?? []);
+  const allStarIds = new Set([
+    ...localStarred,
+    ...remoteStarred,
+    ...Object.keys(local.starUpdatedAt ?? {}),
+    ...Object.keys(remote.starUpdatedAt ?? {}),
+  ]);
+  const mergedStarred: string[] = [];
+  const mergedStarUpdatedAt: Record<string, number> = {};
+  for (const qid of allStarIds) {
+    const rawLt = local.starUpdatedAt?.[qid] ?? (localStarred.has(qid) ? 1 : 0);
+    const rawRt = remote.starUpdatedAt?.[qid] ?? (remoteStarred.has(qid) ? 1 : 0);
+    const lt = rawLt > effectiveResetAt ? rawLt : 0;
+    const rt = rawRt > effectiveResetAt ? rawRt : 0;
+    if (lt === 0 && rt === 0) continue;
+    if (rt > lt) {
+      if (remoteStarred.has(qid)) mergedStarred.push(qid);
+      mergedStarUpdatedAt[qid] = rt;
+    } else {
+      if (localStarred.has(qid)) mergedStarred.push(qid);
+      mergedStarUpdatedAt[qid] = lt;
+    }
   }
 
   return {
@@ -129,6 +170,9 @@ export function mergeStates(local: UserState, remote: SyncPayload): UserState {
     schedules: mergedSchedules,
     dailyLogs: mergedLogs,
     customQuestions: Array.from(customMap.values()),
+    deletedCustomIds: Array.from(deletedSet),
+    starredQuestionIds: mergedStarred,
+    starUpdatedAt: mergedStarUpdatedAt,
     lastSyncedAt: Date.now(),
     ...(effectiveResetAt > 0 ? { resetAt: effectiveResetAt } : { resetAt: undefined }),
   };
@@ -274,6 +318,9 @@ export async function pullStateFromSupabase(local: UserState): Promise<{
         schedules: remote.schedules ?? {},
         dailyLogs: remote.dailyLogs ?? {},
         customQuestions: validCustom,
+        deletedCustomIds: Array.isArray(remote.deletedCustomIds) ? remote.deletedCustomIds : [],
+        starredQuestionIds: Array.isArray(remote.starredQuestionIds) ? remote.starredQuestionIds : [],
+        starUpdatedAt: remote.starUpdatedAt ?? {},
         lastSyncedAt: Date.now(),
         resetAt: typeof remote.resetAt === 'number' ? remote.resetAt : undefined,
       },
@@ -307,6 +354,9 @@ export function parseImportJson(raw: string): SyncPayload {
     schedules: parsed.schedules ?? {},
     dailyLogs: parsed.dailyLogs ?? {},
     customQuestions: Array.isArray(parsed.customQuestions) ? parsed.customQuestions : [],
+    deletedCustomIds: Array.isArray(parsed.deletedCustomIds) ? parsed.deletedCustomIds : [],
+    starredQuestionIds: Array.isArray(parsed.starredQuestionIds) ? parsed.starredQuestionIds : [],
+    starUpdatedAt: parsed.starUpdatedAt ?? {},
     ...(typeof parsed.resetAt === 'number' ? { resetAt: parsed.resetAt } : {}),
   };
 }

@@ -37,6 +37,9 @@ export function createInitialState(): UserState {
     schedules: {},
     dailyLogs: {},
     customQuestions: [],
+    deletedCustomIds: [],
+    starredQuestionIds: [],
+    starUpdatedAt: {},
     settings: { ...DEFAULT_SETTINGS },
     lastSyncedAt: null,
   };
@@ -54,6 +57,9 @@ export function resetLearningProgress(
   return {
     ...initial,
     customQuestions: options.clearCustomQuestions ? [] : state.customQuestions,
+    deletedCustomIds: options.clearCustomQuestions
+      ? Array.from(new Set([...(state.deletedCustomIds ?? []), ...state.customQuestions.map((q) => q.id)]))
+      : state.deletedCustomIds ?? [],
     settings: { ...state.settings },
     resetAt: Date.now(),
   };
@@ -86,6 +92,14 @@ function hydrateState(raw: Partial<UserState> | null | undefined): UserState {
     ? raw.customQuestions.filter((q) => q && typeof q.id === 'string' && Boolean(NODE_MAP[q.nodeId]))
     : [];
 
+  const validStarred = Array.isArray(raw.starredQuestionIds)
+    ? Array.from(new Set(raw.starredQuestionIds.filter((id) => typeof id === 'string')))
+    : [];
+
+  const validDeletedCustom = Array.isArray(raw.deletedCustomIds)
+    ? Array.from(new Set(raw.deletedCustomIds.filter((id) => typeof id === 'string')))
+    : [];
+
   return {
     version: 2,
     completedNodeIds: validCompleted,
@@ -93,6 +107,9 @@ function hydrateState(raw: Partial<UserState> | null | undefined): UserState {
     schedules: raw.schedules && typeof raw.schedules === 'object' ? raw.schedules : {},
     dailyLogs: raw.dailyLogs && typeof raw.dailyLogs === 'object' ? raw.dailyLogs : {},
     customQuestions: validCustom,
+    deletedCustomIds: validDeletedCustom,
+    starredQuestionIds: validStarred,
+    starUpdatedAt: raw.starUpdatedAt && typeof raw.starUpdatedAt === 'object' ? raw.starUpdatedAt : {},
     settings: {
       ...DEFAULT_SETTINGS,
       ...(raw.settings ?? {}),

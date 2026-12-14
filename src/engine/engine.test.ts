@@ -234,4 +234,48 @@ describe('grader, Obsidian roadmap parser, AI validator & cloud merge', () => {
       }),
     ).toBe(true);
   });
+
+  it('supports book-level balanced quizzes, starredOnly filter, and star/delete sync merge', () => {
+    const qBookU0: Question = { ...sampleCloze, id: 'B-U0', unitId: 'U0', nodeId: 'U0-S1' };
+    const qBookU1: Question = { ...sampleChoice, id: 'B-U1', unitId: 'U1', nodeId: 'U1-S1' };
+    const qBookInter: Question = { ...sampleChoice, id: 'B-U5', unitId: 'U5', nodeId: 'U5-S1' };
+
+    const bookRes = buildStudyQueue({
+      questions: [qBookU0, qBookU1, qBookInter],
+      completedNodeIds: [],
+      schedules: {},
+      limit: 10,
+      book: 'beginner',
+    });
+    expect(bookRes.queue.map((q) => q.id)).toEqual(['B-U0', 'B-U1']);
+
+    const starRes = buildStudyQueue({
+      questions: [qBookU0, qBookU1, qBookInter],
+      completedNodeIds: [],
+      schedules: {},
+      limit: 10,
+      starredIds: new Set(['B-U5']),
+      starredOnly: true,
+    });
+    expect(starRes.queue.map((q) => q.id)).toEqual(['B-U5']);
+
+    const local = createInitialState();
+    local.starredQuestionIds = ['B-U0'];
+    local.starUpdatedAt = { 'B-U0': 2000, 'B-U1': 3000 };
+    local.customQuestions = [qBookU1];
+    local.deletedCustomIds = ['B-U5'];
+
+    const merged = mergeStates(local, {
+      completedNodeIds: [],
+      nodeUpdatedAt: {},
+      schedules: {},
+      dailyLogs: {},
+      customQuestions: [qBookU1, qBookInter],
+      starredQuestionIds: ['B-U1'],
+      starUpdatedAt: { 'B-U0': 1000, 'B-U1': 1500 },
+    });
+    expect(merged.starredQuestionIds).toEqual(['B-U0']);
+    expect(merged.customQuestions.map((q) => q.id)).toEqual(['B-U1']);
+    expect(merged.deletedCustomIds).toContain('B-U5');
+  });
 });

@@ -148,6 +148,9 @@ export interface UserState {
   schedules: Record<string, CardSchedule>;
   dailyLogs: Record<string, DailyActivity>;
   customQuestions: Question[];
+  deletedCustomIds?: string[];
+  starredQuestionIds: string[];
+  starUpdatedAt: Record<string, number>;
   settings: UserSettings;
   lastSyncedAt: number | null;
   resetAt?: number;

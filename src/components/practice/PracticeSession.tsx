@@ -1,25 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, RotateCcw, Sparkles, Star } from 'lucide-react';
 import type { CardSchedule, Question, ReviewRating } from '../../types/grammar';
 import { NODE_MAP } from '../../data/roadmap';
 import { gradeCloze, gradeSelection } from '../../engine/grader';
+import { getCorrectDisplay, TYPE_LABELS } from '../../utils/questionDisplay';
 import { SingleChoiceCard } from './SingleChoiceCard';
 import { ClozeCard } from './ClozeCard';
 import { ErrorSpotCard } from './ErrorSpotCard';
 import { DissectCard } from './DissectCard';
 import { ExplanationPanel } from './ExplanationPanel';
 
-const TYPE_LABELS: Record<Question['type'], string> = {
-  'single-choice': '单选精辨',
-  cloze: '语境填空',
-  'error-spot': '病句挑错',
-  dissect: '结构拆解',
-};
-
 interface PracticeSessionProps {
   title: string;
   initialQueue: Question[];
   schedules: Record<string, CardSchedule>;
+  starredIds: Set<string>;
+  onToggleStar: (questionId: string) => void;
+  onOpenNote: (file: string, section?: string) => void;
   onRecordAnswer: (questionId: string, rating: ReviewRating, isRetry: boolean) => void;
   onExit: () => void;
 }
@@ -29,17 +26,13 @@ interface SessionItem {
   isRetry: boolean;
 }
 
-function getCorrectDisplay(q: Question): string {
-  if (q.type === 'single-choice') return q.options[q.correctIndex];
-  if (q.type === 'dissect') return q.options[q.correctIndex];
-  if (q.type === 'cloze') return q.answer;
-  return `${q.segments[q.errorIndex]} → ${q.correction}`;
-}
-
 export function PracticeSession({
   title,
   initialQueue,
   schedules,
+  starredIds,
+  onToggleStar,
+  onOpenNote,
   onRecordAnswer,
   onExit,
 }: PracticeSessionProps) {
@@ -112,6 +105,12 @@ export function PracticeSession({
       const target = e.target as HTMLElement | null;
       const isTyping = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
 
+      if (!isTyping && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        onToggleStar(current.question.id);
+        return;
+      }
+
       if (!submitted && !isTyping && current.question.type !== 'cloze') {
         if (e.key >= '1' && e.key <= '4') {
           e.preventDefault();
@@ -124,7 +123,7 @@ export function PracticeSession({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFinished, current, submitted, isCorrect, handleSelectOption, handleRateAndNext]);
+  }, [isFinished, current, submitted, isCorrect, handleSelectOption, handleRateAndNext, onToggleStar]);
 
   if (isFinished) {
     const accuracy = firstPassTotal > 0 ? Math.round((firstPassCorrect / firstPassTotal) * 100) : 100;
@@ -234,43 +233,61 @@ export function PracticeSession({
 
       {/* Question Card */}
       <div className="px-4 pt-6">
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span
-            className="rounded-md px-2 py-0.5 font-semibold"
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="rounded-md px-2 py-0.5 font-semibold"
+              style={{
+                backgroundColor: 'var(--accent-cobalt-soft)',
+                color: 'var(--accent-cobalt)',
+              }}
+            >
+              {TYPE_LABELS[q.type]}
+            </span>
+            {q.isAiGenerated && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold"
+                style={{
+                  backgroundColor: 'var(--semantic-ok-soft)',
+                  color: 'var(--semantic-ok)',
+                }}
+              >
+                <Sparkles className="h-3 w-3" />
+                AI 加练题
+              </span>
+            )}
+            {current.isRetry && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold"
+                style={{
+                  backgroundColor: 'var(--semantic-warn-soft)',
+                  color: 'var(--semantic-warn)',
+                }}
+              >
+                <RotateCcw className="h-3 w-3" />
+                本轮错题巩固
+              </span>
+            )}
+            <span style={{ color: 'var(--ink-muted)' }}>
+              {node ? `${node.stepCode} · ${node.title}` : q.nodeId}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onToggleStar(q.id)}
+            title="收藏本题（快捷键 S）"
+            aria-label={starredIds.has(q.id) ? '取消收藏本题' : '收藏本题'}
+            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium cursor-pointer hover:opacity-85"
             style={{
-              backgroundColor: 'var(--accent-cobalt-soft)',
-              color: 'var(--accent-cobalt)',
+              borderColor: starredIds.has(q.id) ? 'var(--semantic-warn)' : 'var(--border-hairline)',
+              backgroundColor: starredIds.has(q.id) ? 'var(--semantic-warn-soft)' : 'transparent',
+              color: starredIds.has(q.id) ? 'var(--semantic-warn)' : 'var(--ink-muted)',
             }}
           >
-            {TYPE_LABELS[q.type]}
-          </span>
-          {q.isAiGenerated && (
-            <span
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold"
-              style={{
-                backgroundColor: 'var(--semantic-ok-soft)',
-                color: 'var(--semantic-ok)',
-              }}
-            >
-              <Sparkles className="h-3 w-3" />
-              AI 加练题
-            </span>
-          )}
-          {current.isRetry && (
-            <span
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold"
-              style={{
-                backgroundColor: 'var(--semantic-warn-soft)',
-                color: 'var(--semantic-warn)',
-              }}
-            >
-              <RotateCcw className="h-3 w-3" />
-              本轮错题巩固
-            </span>
-          )}
-          <span style={{ color: 'var(--ink-muted)' }}>
-            {node ? `${node.stepCode} · ${node.title}` : q.nodeId}
-          </span>
+            <Star className={`h-3.5 w-3.5 ${starredIds.has(q.id) ? 'fill-current' : ''}`} />
+            <span>{starredIds.has(q.id) ? '已收藏' : '收藏'}</span>
+          </button>
         </div>
 
         <div className="surface-card rounded-2xl p-5 sm:p-7">
@@ -317,6 +334,7 @@ export function PracticeSession({
             correctDisplay={getCorrectDisplay(q)}
             prevSchedule={schedules[q.id]}
             onRateAndNext={handleRateAndNext}
+            onOpenNote={onOpenNote}
           />
         )}
       </div>

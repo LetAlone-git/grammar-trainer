@@ -10,7 +10,9 @@ import { TodayPage } from './pages/TodayPage';
 import { RoadmapPage } from './pages/RoadmapPage';
 import { MistakesPage } from './pages/MistakesPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { QuestionBankPage, type BankStatusFilter } from './pages/QuestionBankPage';
 import { PracticeSession } from './components/practice/PracticeSession';
+import { CompanionNoteDrawer } from './components/common/CompanionNoteDrawer';
 
 type NavTab = 'today' | 'roadmap' | 'mistakes' | 'settings';
 
@@ -23,7 +25,9 @@ export function App() {
   const [state, setState] = useState<UserState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<NavTab>('today');
+  const [bankFilter, setBankFilter] = useState<BankStatusFilter | null>(null);
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [noteViewer, setNoteViewer] = useState<{ file: string; section?: string } | null>(null);
   const [dirtySeq, setDirtySeq] = useState(0);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'ok' | 'err'>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -216,6 +220,32 @@ export function App() {
     setDirtySeq((n) => n + 1);
   }, []);
 
+  const handleDeleteCustomQuestion = useCallback((questionId: string) => {
+    setState((prev) => ({
+      ...prev,
+      customQuestions: prev.customQuestions.filter((q) => q.id !== questionId),
+      deletedCustomIds: Array.from(new Set([...(prev.deletedCustomIds ?? []), questionId])),
+      starredQuestionIds: prev.starredQuestionIds.filter((id) => id !== questionId),
+    }));
+    setDirtySeq((n) => n + 1);
+  }, []);
+
+  const handleToggleStar = useCallback((questionId: string) => {
+    const now = Date.now();
+    setState((prev) => {
+      const exists = prev.starredQuestionIds.includes(questionId);
+      const nextStarred = exists
+        ? prev.starredQuestionIds.filter((id) => id !== questionId)
+        : [...prev.starredQuestionIds, questionId];
+      return {
+        ...prev,
+        starredQuestionIds: nextStarred,
+        starUpdatedAt: { ...prev.starUpdatedAt, [questionId]: now },
+      };
+    });
+    setDirtySeq((n) => n + 1);
+  }, []);
+
   const handleRecordAnswer = useCallback(
     (questionId: string, rating: ReviewRating, isRetry: boolean) => {
       if (isRetry) return;
@@ -250,6 +280,15 @@ export function App() {
           ? `已同步 ${new Date(state.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
           : '点击云同步';
 
+  const starredSet = useMemo(
+    () => new Set(state.starredQuestionIds),
+    [state.starredQuestionIds],
+  );
+
+  const openNote = useCallback((file: string, section?: string) => {
+    setNoteViewer({ file, section });
+  }, []);
+
   const activeMistakesCount = combinedQuestions.filter((q) =>
     isActiveMistake(state.schedules[q.id]),
   ).length;
@@ -268,8 +307,17 @@ export function App() {
           title={session.title}
           initialQueue={session.queue}
           schedules={state.schedules}
+          starredIds={starredSet}
+          onToggleStar={handleToggleStar}
+          onOpenNote={openNote}
           onRecordAnswer={handleRecordAnswer}
           onExit={() => setSession(null)}
+        />
+        <CompanionNoteDrawer
+          noteFile={noteViewer?.file ?? null}
+          sectionHint={noteViewer?.section}
+          onClose={() => setNoteViewer(null)}
+          onNavigateNote={(file, section) => setNoteViewer({ file, section })}
         />
       </div>
     );
@@ -306,12 +354,15 @@ export function App() {
           <nav className="space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const active = tab === item.id;
+              const active = !bankFilter && tab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    setTab(item.id);
+                    setBankFilter(null);
+                  }}
                   className="w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer"
                   style={{
                     backgroundColor: active ? 'var(--accent-cobalt-soft)' : 'transparent',
@@ -468,45 +519,75 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 pb-24 md:pb-8">
-        {tab === 'today' && (
-          <TodayPage
+        {bankFilter !== null ? (
+          <QuestionBankPage
             state={state}
             questions={combinedQuestions}
+            initialStatusFilter={bankFilter}
+            onBack={() => setBankFilter(null)}
             onStartQueue={(title, queue) => setSession({ title, queue })}
-            onToggleQuickTap={() =>
-              handleUpdateSettings({ quickTapOnly: !state.settings.quickTapOnly })
-            }
-            onGoRoadmap={() => setTab('roadmap')}
-            onGoMistakes={() => setTab('mistakes')}
+            onToggleStar={handleToggleStar}
+            onOpenNote={openNote}
           />
-        )}
-        {tab === 'roadmap' && (
-          <RoadmapPage
-            state={state}
-            questions={combinedQuestions}
-            onToggleNode={handleToggleNode}
-            onToggleUnit={handleToggleUnit}
-            onMarkUpToNode={handleMarkUpToNode}
-            onImportCheckedNodes={handleImportCheckedNodes}
-            onAddAiQuestions={handleAddAiQuestions}
-            onDrillNode={(_nid, title, queue) => setSession({ title, queue })}
-          />
-        )}
-        {tab === 'mistakes' && (
-          <MistakesPage
-            state={state}
-            questions={combinedQuestions}
-            onStartMistakes={(queue) => setSession({ title: '错题诊所清零专场', queue })}
-          />
-        )}
-        {tab === 'settings' && (
-          <SettingsPage
-            state={state}
-            onUpdateSettings={handleUpdateSettings}
-            onReplaceState={(next) => setState(next)}
-          />
+        ) : (
+          <>
+            {tab === 'today' && (
+              <TodayPage
+                state={state}
+                questions={combinedQuestions}
+                onStartQueue={(title, queue) => setSession({ title, queue })}
+                onToggleQuickTap={() =>
+                  handleUpdateSettings({ quickTapOnly: !state.settings.quickTapOnly })
+                }
+                onGoRoadmap={() => setTab('roadmap')}
+                onGoMistakes={() => setTab('mistakes')}
+                onOpenBank={(filter = 'all') => setBankFilter(filter)}
+              />
+            )}
+            {tab === 'roadmap' && (
+              <RoadmapPage
+                state={state}
+                questions={combinedQuestions}
+                onToggleNode={handleToggleNode}
+                onToggleUnit={handleToggleUnit}
+                onMarkUpToNode={handleMarkUpToNode}
+                onImportCheckedNodes={handleImportCheckedNodes}
+                onAddAiQuestions={handleAddAiQuestions}
+                onDrillNode={(_nid, title, queue) => setSession({ title, queue })}
+                onOpenNote={openNote}
+                onOpenBank={() => setBankFilter('all')}
+              />
+            )}
+            {tab === 'mistakes' && (
+              <MistakesPage
+                state={state}
+                questions={combinedQuestions}
+                starredIds={starredSet}
+                onToggleStar={handleToggleStar}
+                onStartMistakes={(queue) => setSession({ title: '错题诊所清零专场', queue })}
+                onDrillSingle={(q) => setSession({ title: '错题单题精练', queue: [q] })}
+                onOpenNote={openNote}
+              />
+            )}
+            {tab === 'settings' && (
+              <SettingsPage
+                state={state}
+                onUpdateSettings={handleUpdateSettings}
+                onReplaceState={(next) => setState(next)}
+                onDeleteCustomQuestion={handleDeleteCustomQuestion}
+                onDrillQuestion={(q) => setSession({ title: 'AI 加练题精练', queue: [q] })}
+              />
+            )}
+          </>
         )}
       </main>
+
+      <CompanionNoteDrawer
+        noteFile={noteViewer?.file ?? null}
+        sectionHint={noteViewer?.section}
+        onClose={() => setNoteViewer(null)}
+        onNavigateNote={(file, section) => setNoteViewer({ file, section })}
+      />
 
       {/* Mobile Bottom Tab Bar */}
       <nav
@@ -518,12 +599,15 @@ export function App() {
       >
         {navItems.map((item) => {
           const Icon = item.icon;
-          const active = tab === item.id;
+          const active = !bankFilter && tab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setTab(item.id);
+                setBankFilter(null);
+              }}
               className="relative flex flex-col items-center justify-center py-2.5 text-[11px] font-medium cursor-pointer"
               style={{ color: active ? 'var(--accent-cobalt)' : 'var(--ink-muted)' }}
             >

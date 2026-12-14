@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Cloud, CloudDownload, CloudUpload, Download, Moon, RefreshCw, RotateCcw, Sparkles, Sun, Upload } from 'lucide-react';
-import type { UserSettings, UserState } from '../types/grammar';
+import { AlertTriangle, Cloud, CloudDownload, CloudUpload, Download, Moon, Play, RefreshCw, RotateCcw, Sparkles, Sun, Trash2, Upload } from 'lucide-react';
+import type { Question, UserSettings, UserState } from '../types/grammar';
+import { NODE_MAP } from '../data/roadmap';
 import { isActiveMistake } from '../engine/scheduler';
+import { getCorrectDisplay, TYPE_LABELS } from '../utils/questionDisplay';
 import { resetLearningProgress } from '../storage/db';
 import {
   exportStateJson,
@@ -16,11 +18,20 @@ interface SettingsPageProps {
   state: UserState;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onReplaceState: (next: UserState) => void;
+  onDeleteCustomQuestion: (questionId: string) => void;
+  onDrillQuestion: (question: Question) => void;
 }
 
-export function SettingsPage({ state, onUpdateSettings, onReplaceState }: SettingsPageProps) {
+export function SettingsPage({
+  state,
+  onUpdateSettings,
+  onReplaceState,
+  onDeleteCustomQuestion,
+  onDrillQuestion,
+}: SettingsPageProps) {
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [manageAiOpen, setManageAiOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [clearAiQuestions, setClearAiQuestions] = useState(false);
   const [clearCloud, setClearCloud] = useState(true);
@@ -142,6 +153,10 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
         schedules: payload.schedules,
         dailyLogs: payload.dailyLogs,
         customQuestions: payload.customQuestions ?? state.customQuestions,
+        deletedCustomIds: payload.deletedCustomIds ?? state.deletedCustomIds,
+        starredQuestionIds: payload.starredQuestionIds ?? state.starredQuestionIds,
+        starUpdatedAt: payload.starUpdatedAt ?? state.starUpdatedAt,
+        resetAt: payload.resetAt,
       });
       setStatusMsg({ type: 'ok', text: '已成功恢复学习进度与错题记录' });
     } catch (err) {
@@ -245,10 +260,86 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
               可选：AI 同考点无限加练配置
             </h2>
           </div>
-          <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            已沉淀 AI 加练题：{state.customQuestions.length} 道
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              已沉淀 AI 加练题：{state.customQuestions.length} 道
+            </span>
+            {state.customQuestions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setManageAiOpen((v) => !v)}
+                className="rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer hover:opacity-85"
+                style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-cobalt)' }}
+              >
+                {manageAiOpen ? '收起管理' : '管理题库'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {manageAiOpen && state.customQuestions.length > 0 && (
+          <div
+            className="max-h-72 overflow-y-auto rounded-xl border divide-y animate-reveal"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            {state.customQuestions.map((q) => {
+              const node = NODE_MAP[q.nodeId];
+              return (
+                <div
+                  key={q.id}
+                  className="flex items-start justify-between gap-3 p-3 text-xs"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--accent-cobalt-soft)',
+                          color: 'var(--accent-cobalt)',
+                        }}
+                      >
+                        {TYPE_LABELS[q.type]}
+                      </span>
+                      <span style={{ color: 'var(--ink-muted)' }}>
+                        {node ? `${node.stepCode} · ${node.title}` : q.nodeId}
+                      </span>
+                    </div>
+                    <p className="font-editorial text-sm truncate" style={{ color: 'var(--ink-primary)' }}>
+                      {q.sentence}
+                    </p>
+                    <p style={{ color: 'var(--semantic-ok)' }}>
+                      答案：{getCorrectDisplay(q)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onDrillQuestion(q)}
+                      aria-label="单刷这道 AI 题"
+                      className="rounded-lg border p-1.5 cursor-pointer hover:opacity-85"
+                      style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-cobalt)' }}
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomQuestion(q.id)}
+                      aria-label="删除这道 AI 题"
+                      className="rounded-lg border p-1.5 cursor-pointer hover:opacity-85"
+                      style={{ borderColor: 'var(--semantic-err)', color: 'var(--semantic-err)' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
           遇到顽固难点觉得本节内置题还不够刷时，填入你自己的 API Key 后，即可在「伴读路线」任意步骤点击「AI +5」实时生成带完整解析的同考点新题（密钥仅保存在你当前浏览器本地）。

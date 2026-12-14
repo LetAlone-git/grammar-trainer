@@ -1,4 +1,5 @@
-import type { CardSchedule, Question, ReviewRating } from '../types/grammar';
+import type { BookLevel, CardSchedule, Question, QuestionType, ReviewRating } from '../types/grammar';
+import { NODE_MAP } from '../data/roadmap';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -102,7 +103,11 @@ export interface QueueOptions {
   limit: number;
   quickTapOnly?: boolean;
   unitId?: string;
+  book?: BookLevel;
   nodeId?: string;
+  questionTypes?: QuestionType[];
+  starredIds?: Set<string>;
+  starredOnly?: boolean;
   mistakesOnly?: boolean;
   now?: number;
 }
@@ -127,9 +132,16 @@ export function buildStudyQueue(opts: QueueOptions): StudyQueueResult {
   let pool = opts.questions.filter((q) => {
     if (opts.nodeId) return q.nodeId === opts.nodeId;
     if (opts.unitId) return q.unitId === opts.unitId;
+    if (opts.book) return NODE_MAP[q.nodeId]?.book === opts.book;
+    if (opts.starredOnly) return opts.starredIds?.has(q.id) ?? false;
     if (opts.mistakesOnly) return isActiveMistake(opts.schedules[q.id]);
     return completedSet.has(q.nodeId);
   });
+
+  if (opts.questionTypes && opts.questionTypes.length > 0) {
+    const typeSet = new Set(opts.questionTypes);
+    pool = pool.filter((q) => typeSet.has(q.type));
+  }
 
   if (opts.quickTapOnly) {
     pool = pool.filter((q) => q.mobileQuickTap);
@@ -178,11 +190,48 @@ export function buildStudyQueue(opts: QueueOptions): StudyQueueResult {
 
   dueReviews.sort((a, b) => opts.schedules[a.id]!.dueAt - opts.schedules[b.id]!.dueAt);
 
-  // If user is explicitly drilling a specific node/unit and already saw everything, allow reviewing upcoming items too
-  const combined =
-    opts.nodeId || opts.unitId
-      ? [...dueMistakes, ...unseen, ...dueReviews, ...upcoming.sort((a, b) => opts.schedules[a.id]!.dueAt - opts.schedules[b.id]!.dueAt)]
-      : [...dueMistakes, ...dueReviews, ...unseen];
+  // For explicit node/unit/book/starred drills, allow upcoming items and balance across units when drilling a book
+  let combined: Question[];
+  if (opts.book) {
+    const prioritized = [
+      ...dueMistakes,
+      ...unseen,
+      ...dueReviews,
+      ...upcoming.sort((a, b) => opts.schedules[a.id]!.dueAt - opts.schedules[b.id]!.dueAt),
+    ];
+    // Interleave across units in the book so a book mock exam covers every unit fairly
+    const byUnit = new Map<string, Question[]>();
+    for (const q of prioritized) {
+      const list = byUnit.get(q.unitId) ?? [];
+      list.push(q);
+      byUnit.set(q.unitId, list);
+    }
+    const unitQueues = Array.from(byUnit.values());
+    const interleaved: Question[] = [];
+    let round = 0;
+    while (interleaved.length < opts.limit) {
+      let pushed = false;
+      for (const uq of unitQueues) {
+        if (round < uq.length) {
+          interleaved.push(uq[round]!);
+          pushed = true;
+          if (interleaved.length >= opts.limit) break;
+        }
+      }
+      if (!pushed) break;
+      round++;
+    }
+    combined = interleaved;
+  } else if (opts.nodeId || opts.unitId || opts.starredOnly) {
+    combined = [
+      ...dueMistakes,
+      ...unseen,
+      ...dueReviews,
+      ...upcoming.sort((a, b) => opts.schedules[a.id]!.dueAt - opts.schedules[b.id]!.dueAt),
+    ];
+  } else {
+    combined = [...dueMistakes, ...dueReviews, ...unseen];
+  }
 
   return {
     queue: combined.slice(0, opts.limit),
