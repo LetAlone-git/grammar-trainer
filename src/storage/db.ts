@@ -23,6 +23,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
   aiModel: 'gemini-2.5-flash',
 };
 
+export interface ResetLearningOptions {
+  clearCustomQuestions?: boolean;
+}
+
 export function createInitialState(): UserState {
   // Start cleanly at 0 / 84 with zero pre-checked steps so progress matches Obsidian 1:1
   return {
@@ -34,6 +38,22 @@ export function createInitialState(): UserState {
     customQuestions: [],
     settings: { ...DEFAULT_SETTINGS },
     lastSyncedAt: null,
+  };
+}
+
+/**
+ * Reset learning progress, SM-2 review schedules, mistake history, and daily logs
+ * while preserving user settings (API keys, Supabase sync config, daily goal, theme).
+ */
+export function resetLearningProgress(
+  state: UserState,
+  options: ResetLearningOptions = {},
+): UserState {
+  const initial = createInitialState();
+  return {
+    ...initial,
+    customQuestions: options.clearCustomQuestions ? [] : state.customQuestions,
+    settings: { ...state.settings },
   };
 }
 

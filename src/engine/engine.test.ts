@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildStudyQueue, isActiveMistake, isClearedMistake, updateSchedule } from './scheduler';
 import { gradeCloze, gradeSelection } from './grader';
 import { mergeStates } from '../storage/supabaseSync';
-import { createInitialState } from '../storage/db';
+import { createInitialState, resetLearningProgress } from '../storage/db';
 import { parseObsidianRoadmapProgress } from '../utils/obsidianRoadmapSync';
 import { validateGeneratedQuestions } from './aiGenerator';
 import { NODE_MAP } from '../data/roadmap';
@@ -154,5 +154,38 @@ describe('grader, Obsidian roadmap parser, AI validator & cloud merge', () => {
     expect(merged.completedNodeIds).toContain('U1-S1');
     expect(merged.schedules['Q1'].lastResult).toBe('wrong');
     expect(merged.customQuestions.length).toBe(1);
+  });
+
+  it('resets learning progress and schedules while preserving settings', () => {
+    const state = createInitialState();
+    state.completedNodeIds = ['U0-S1', 'U1-S1'];
+    state.nodeUpdatedAt = { 'U0-S1': 1000, 'U1-S1': 2000 };
+    state.schedules['Q1'] = updateSchedule(undefined, 'Q1', 'again', 3000);
+    state.dailyLogs['2026-12-14'] = { date: '2026-12-14', total: 5, correct: 4 };
+    state.customQuestions = [sampleChoice];
+    state.lastSyncedAt = 9999;
+    state.settings = {
+      ...state.settings,
+      dailyGoal: 30,
+      theme: 'dark',
+      aiApiKey: 'secret-key',
+      supabaseUrl: 'https://example.supabase.co',
+    };
+
+    const resetKeepAi = resetLearningProgress(state);
+    expect(resetKeepAi.completedNodeIds).toEqual([]);
+    expect(resetKeepAi.nodeUpdatedAt).toEqual({});
+    expect(resetKeepAi.schedules).toEqual({});
+    expect(resetKeepAi.dailyLogs).toEqual({});
+    expect(resetKeepAi.lastSyncedAt).toBeNull();
+    expect(resetKeepAi.customQuestions).toEqual([sampleChoice]);
+    expect(resetKeepAi.settings.dailyGoal).toBe(30);
+    expect(resetKeepAi.settings.theme).toBe('dark');
+    expect(resetKeepAi.settings.aiApiKey).toBe('secret-key');
+    expect(resetKeepAi.settings.supabaseUrl).toBe('https://example.supabase.co');
+
+    const resetWithAi = resetLearningProgress(state, { clearCustomQuestions: true });
+    expect(resetWithAi.customQuestions).toEqual([]);
+    expect(resetWithAi.settings.aiApiKey).toBe('secret-key');
   });
 });

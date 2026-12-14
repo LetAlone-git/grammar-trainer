@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
-import { Cloud, Download, Moon, RefreshCw, Sparkles, Sun, Upload } from 'lucide-react';
+import { AlertTriangle, Cloud, Download, Moon, RefreshCw, RotateCcw, Sparkles, Sun, Upload } from 'lucide-react';
 import type { UserSettings, UserState } from '../types/grammar';
+import { isActiveMistake } from '../engine/scheduler';
+import { resetLearningProgress } from '../storage/db';
 import { exportStateJson, parseImportJson, syncWithSupabase } from '../storage/supabaseSync';
 
 interface SettingsPageProps {
@@ -12,7 +14,33 @@ interface SettingsPageProps {
 export function SettingsPage({ state, onUpdateSettings, onReplaceState }: SettingsPageProps) {
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [clearAiQuestions, setClearAiQuestions] = useState(false);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const completedStepsCount = state.completedNodeIds.length;
+  const practicedCount = Object.keys(state.schedules).length;
+  const activeMistakesCount = Object.values(state.schedules).filter((s) => isActiveMistake(s)).length;
+  const dailyLogsCount = Object.keys(state.dailyLogs).length;
+  const hasResettableData =
+    completedStepsCount > 0 ||
+    practicedCount > 0 ||
+    dailyLogsCount > 0 ||
+    state.customQuestions.length > 0;
+
+  const handleConfirmReset = () => {
+    const next = resetLearningProgress(state, { clearCustomQuestions: clearAiQuestions });
+    onReplaceState(next);
+    setConfirmResetOpen(false);
+    setClearAiQuestions(false);
+    setStatusMsg(null);
+    setResetMsg(
+      clearAiQuestions
+        ? '已重置学习进度、刷题与错题记录及 AI 加练题（API 与同步配置已保留）'
+        : '已重置学习进度与刷题、错题记录（API、同步配置与 AI 加练题已保留）',
+    );
+  };
 
   const handleCloudSync = async () => {
     setSyncing(true);
@@ -374,6 +402,122 @@ export function SettingsPage({ state, onUpdateSettings, onReplaceState }: Settin
             className="hidden"
           />
         </div>
+      </div>
+
+      {/* Reset Learning Progress */}
+      <div
+        className="surface-card rounded-2xl p-5 space-y-4"
+        style={{
+          borderColor: confirmResetOpen ? 'var(--semantic-err)' : 'var(--border-hairline)',
+        }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 flex-1 min-w-[220px]">
+            <div className="flex items-center gap-2">
+              <RotateCcw className="h-4 w-4" style={{ color: 'var(--semantic-err)' }} />
+              <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+                重置学习进度与刷题记录
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+              清空已勾选的 84 步路线图进度、全部刷题与间隔复习排期、错题诊所记录及打卡日志；保留你的 AI Key、Supabase 云同步配置与界面设置。
+            </p>
+          </div>
+
+          {!confirmResetOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                setResetMsg(null);
+                setClearAiQuestions(false);
+                setConfirmResetOpen(true);
+              }}
+              disabled={!hasResettableData}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold cursor-pointer transition-opacity hover:opacity-85 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              style={{
+                borderColor: 'var(--semantic-err)',
+                backgroundColor: 'var(--semantic-err-soft)',
+                color: 'var(--semantic-err)',
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>重置学习数据</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--ink-muted)' }}>
+          <span>已学步骤：{completedStepsCount} 步</span>
+          <span>已练题目：{practicedCount} 题</span>
+          <span>活跃错题：{activeMistakesCount} 题</span>
+          <span>打卡天数：{dailyLogsCount} 天</span>
+        </div>
+
+        {confirmResetOpen && (
+          <div
+            className="rounded-xl border p-4 space-y-3 animate-reveal"
+            style={{
+              backgroundColor: 'var(--semantic-err-soft)',
+              borderColor: 'var(--semantic-err)',
+            }}
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--semantic-err)' }} />
+              <div className="space-y-1 text-xs">
+                <div className="font-bold" style={{ color: 'var(--semantic-err)' }}>
+                  确认要重置学习进度与刷题、错题记录吗？
+                </div>
+                <p className="leading-relaxed" style={{ color: 'var(--ink-primary)' }}>
+                  此操作会立即清空本地的路线图进度、复习排期、错题本与每日统计且无法撤销（建议先通过上方「导出 JSON 备份」留档）。API Key 与云同步配置将保留。
+                </p>
+              </div>
+            </div>
+
+            {state.customQuestions.length > 0 && (
+              <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={clearAiQuestions}
+                  onChange={(e) => setClearAiQuestions(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded"
+                />
+                <span>同时清空已沉淀的 {state.customQuestions.length} 道 AI 加练题</span>
+              </label>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmResetOpen(false);
+                  setClearAiQuestions(false);
+                }}
+                className="rounded-lg border px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReset}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer hover:opacity-90"
+                style={{ backgroundColor: 'var(--semantic-err)' }}
+              >
+                确认重置
+              </button>
+            </div>
+          </div>
+        )}
+
+        {resetMsg && (
+          <p className="text-xs font-medium" style={{ color: 'var(--semantic-ok)' }}>
+            {resetMsg}
+          </p>
+        )}
       </div>
     </div>
   );
