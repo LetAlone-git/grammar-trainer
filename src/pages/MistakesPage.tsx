@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, CheckCircle2, ChevronDown, ChevronUp, Play, ShieldAlert, Star } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronUp, Play, ShieldAlert, Star } from 'lucide-react';
 import type { Question, UserState } from '../types/grammar';
 import { NODE_MAP, ROADMAP_UNITS } from '../data/roadmap';
 import { buildStudyQueue, isActiveMistake, isClearedMistake } from '../engine/scheduler';
@@ -12,7 +12,6 @@ interface MistakesPageProps {
   onToggleStar: (questionId: string) => void;
   onStartMistakes: (queue: Question[]) => void;
   onDrillSingle: (question: Question) => void;
-  onOpenNote: (file: string, section?: string) => void;
 }
 
 export function MistakesPage({
@@ -22,7 +21,6 @@ export function MistakesPage({
   onToggleStar,
   onStartMistakes,
   onDrillSingle,
-  onOpenNote,
 }: MistakesPageProps) {
   const [tab, setTab] = useState<'active' | 'cleared'>('active');
   const [unitFilter, setUnitFilter] = useState<string>('ALL');
@@ -160,17 +158,9 @@ export function MistakesPage({
                       <ShieldAlert className="h-3 w-3" />
                       累计错 {sched?.lapses ?? 1} 次 · 脱坑进度 {Math.min(2, sched?.consecutiveCorrect ?? 0)}/2
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenNote(q.obsidianRef.file, q.obsidianRef.section)}
-                      className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      <BookOpen className="h-3 w-3" />
-                      <span>
-                        {node?.stepCode ?? q.nodeId} · {q.obsidianRef.file}
-                      </span>
-                    </button>
+                    <span style={{ color: 'var(--ink-muted)' }}>
+                      {node?.stepCode ?? q.nodeId} · {q.obsidianRef.file}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-1.5">

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -26,7 +25,6 @@ interface QuestionBankPageProps {
   onBack: () => void;
   onStartQueue: (title: string, queue: Question[]) => void;
   onToggleStar: (questionId: string) => void;
-  onOpenNote: (file: string, section?: string) => void;
 }
 
 const PAGE_SIZE = 30;
@@ -39,7 +37,6 @@ export function QuestionBankPage({
   onBack,
   onStartQueue,
   onToggleStar,
-  onOpenNote,
 }: QuestionBankPageProps) {
   const [search, setSearch] = useState('');
   const [unitFilter, setUnitFilter] = useState<string>('ALL');
@@ -371,15 +368,9 @@ export function QuestionBankPage({
                     {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenNote(q.obsidianRef.file, q.obsidianRef.section)}
-                    className="inline-flex items-center gap-1 text-xs cursor-pointer hover:underline"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <BookOpen className="h-3 w-3" />
-                    <span>{q.obsidianRef.file}</span>
-                  </button>
+                  <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    对应伴读：{q.obsidianRef.file}
+                  </span>
                 </div>
 
                 {expanded && (

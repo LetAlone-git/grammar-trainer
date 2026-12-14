@@ -9,7 +9,6 @@ interface ExplanationPanelProps {
   correctDisplay: string;
   prevSchedule?: CardSchedule;
   onRateAndNext: (rating: ReviewRating) => void;
-  onOpenNote: (file: string, section?: string) => void;
 }
 
 export function ExplanationPanel({
@@ -18,7 +17,6 @@ export function ExplanationPanel({
   correctDisplay,
   prevSchedule,
   onRateAndNext,
-  onOpenNote,
 }: ExplanationPanelProps) {
   const [showCard, setShowCard] = useState(false);
 
@@ -103,18 +101,9 @@ export function ExplanationPanel({
             {showCard ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
 
-          <div className="mt-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenNote(question.obsidianRef.file, question.obsidianRef.section)}
-              className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 cursor-pointer hover:opacity-80"
-              style={{ color: 'var(--ink-secondary)' }}
-            >
-              <span>
-                查看伴读笔记：{question.obsidianRef.file} · {question.obsidianRef.section}
-              </span>
-            </button>
-          </div>
+          <p className="mt-1.5 text-xs" style={{ color: 'var(--ink-muted)' }}>
+            对应伴读：{question.obsidianRef.file} · {question.obsidianRef.section}
+          </p>
 
           {showCard && (
             <div

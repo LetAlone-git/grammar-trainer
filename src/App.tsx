@@ -12,7 +12,6 @@ import { MistakesPage } from './pages/MistakesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { QuestionBankPage, type BankStatusFilter } from './pages/QuestionBankPage';
 import { PracticeSession } from './components/practice/PracticeSession';
-import { CompanionNoteDrawer } from './components/common/CompanionNoteDrawer';
 
 type NavTab = 'today' | 'roadmap' | 'mistakes' | 'settings';
 
@@ -27,7 +26,6 @@ export function App() {
   const [tab, setTab] = useState<NavTab>('today');
   const [bankFilter, setBankFilter] = useState<BankStatusFilter | null>(null);
   const [session, setSession] = useState<ActiveSession | null>(null);
-  const [noteViewer, setNoteViewer] = useState<{ file: string; section?: string } | null>(null);
   const [dirtySeq, setDirtySeq] = useState(0);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'ok' | 'err'>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -285,10 +283,6 @@ export function App() {
     [state.starredQuestionIds],
   );
 
-  const openNote = useCallback((file: string, section?: string) => {
-    setNoteViewer({ file, section });
-  }, []);
-
   const activeMistakesCount = combinedQuestions.filter((q) =>
     isActiveMistake(state.schedules[q.id]),
   ).length;
@@ -309,15 +303,8 @@ export function App() {
           schedules={state.schedules}
           starredIds={starredSet}
           onToggleStar={handleToggleStar}
-          onOpenNote={openNote}
           onRecordAnswer={handleRecordAnswer}
           onExit={() => setSession(null)}
-        />
-        <CompanionNoteDrawer
-          noteFile={noteViewer?.file ?? null}
-          sectionHint={noteViewer?.section}
-          onClose={() => setNoteViewer(null)}
-          onNavigateNote={(file, section) => setNoteViewer({ file, section })}
         />
       </div>
     );
@@ -527,7 +514,6 @@ export function App() {
             onBack={() => setBankFilter(null)}
             onStartQueue={(title, queue) => setSession({ title, queue })}
             onToggleStar={handleToggleStar}
-            onOpenNote={openNote}
           />
         ) : (
           <>
@@ -554,7 +540,6 @@ export function App() {
                 onImportCheckedNodes={handleImportCheckedNodes}
                 onAddAiQuestions={handleAddAiQuestions}
                 onDrillNode={(_nid, title, queue) => setSession({ title, queue })}
-                onOpenNote={openNote}
                 onOpenBank={() => setBankFilter('all')}
               />
             )}
@@ -566,7 +551,6 @@ export function App() {
                 onToggleStar={handleToggleStar}
                 onStartMistakes={(queue) => setSession({ title: '错题诊所清零专场', queue })}
                 onDrillSingle={(q) => setSession({ title: '错题单题精练', queue: [q] })}
-                onOpenNote={openNote}
               />
             )}
             {tab === 'settings' && (
@@ -581,13 +565,6 @@ export function App() {
           </>
         )}
       </main>
-
-      <CompanionNoteDrawer
-        noteFile={noteViewer?.file ?? null}
-        sectionHint={noteViewer?.section}
-        onClose={() => setNoteViewer(null)}
-        onNavigateNote={(file, section) => setNoteViewer({ file, section })}
-      />
 
       {/* Mobile Bottom Tab Bar */}
       <nav

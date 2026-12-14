@@ -16,7 +16,6 @@ interface PracticeSessionProps {
   schedules: Record<string, CardSchedule>;
   starredIds: Set<string>;
   onToggleStar: (questionId: string) => void;
-  onOpenNote: (file: string, section?: string) => void;
   onRecordAnswer: (questionId: string, rating: ReviewRating, isRetry: boolean) => void;
   onExit: () => void;
 }
@@ -32,7 +31,6 @@ export function PracticeSession({
   schedules,
   starredIds,
   onToggleStar,
-  onOpenNote,
   onRecordAnswer,
   onExit,
 }: PracticeSessionProps) {
@@ -334,7 +332,6 @@ export function PracticeSession({
             correctDisplay={getCorrectDisplay(q)}
             prevSchedule={schedules[q.id]}
             onRateAndNext={handleRateAndNext}
-            onOpenNote={onOpenNote}
           />
         )}
       </div>

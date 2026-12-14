@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { BookOpen, Check, CheckCheck, ChevronDown, ChevronRight, FileUp, Library, Loader2, Play, Sparkles } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, ChevronRight, FileUp, Library, Loader2, Play, Sparkles } from 'lucide-react';
 import type { BookLevel, Question, RoadmapNode, UserState } from '../types/grammar';
 import { BOOK_LABELS, ROADMAP_NODES, ROADMAP_UNITS } from '../data/roadmap';
 import { buildStudyQueue } from '../engine/scheduler';
@@ -15,7 +15,6 @@ interface RoadmapPageProps {
   onImportCheckedNodes: (nodeIds: string[]) => void;
   onAddAiQuestions: (newQuestions: Question[], node: RoadmapNode) => void;
   onDrillNode: (nodeId: string, title: string, queue: Question[]) => void;
-  onOpenNote: (file: string, section?: string) => void;
   onOpenBank: () => void;
 }
 
@@ -30,7 +29,6 @@ export function RoadmapPage({
   onImportCheckedNodes,
   onAddAiQuestions,
   onDrillNode,
-  onOpenNote,
   onOpenBank,
 }: RoadmapPageProps) {
   const [activeBook, setActiveBook] = useState<BookLevel>('beginner');
@@ -405,20 +403,6 @@ export function RoadmapPage({
                                 <span>学到这里</span>
                               </button>
                             )}
-
-                            <button
-                              type="button"
-                              onClick={() => onOpenNote(node.obsidianRef.file, node.obsidianRef.section)}
-                              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer hover:opacity-85"
-                              style={{
-                                borderColor: 'var(--border-strong)',
-                                color: 'var(--ink-secondary)',
-                              }}
-                              title={`查看伴读笔记：${node.obsidianRef.file}`}
-                            >
-                              <BookOpen className="h-3 w-3" />
-                              <span>笔记</span>
-                            </button>
 
                             <button
                               type="button"
