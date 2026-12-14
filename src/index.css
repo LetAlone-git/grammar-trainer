@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #F8FAFC;
+    --bg-surface: #FFFFFF;
+    --bg-subtle: #F1F5F9;
+    --border-hairline: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --ink-primary: #0F172A;
+    --ink-secondary: #475569;
+    --ink-muted: #64748B;
+    --accent-cobalt: #1D4ED8;
+    --accent-cobalt-soft: #EFF6FF;
+    --accent-cobalt-border: #BFDBFE;
+    --semantic-ok: #0F766E;
+    --semantic-ok-soft: #F0FDFA;
+    --semantic-err: #B91C1C;
+    --semantic-err-soft: #FEF2F2;
+    --semantic-warn: #B45309;
+    --semantic-warn-soft: #FFFBEB;
+  }
+
+  .dark {
+    --bg-canvas: #0B1120;
+    --bg-surface: #111827;
+    --bg-subtle: #1E293B;
+    --border-hairline: #1F2937;
+    --border-strong: #334155;
+    --ink-primary: #F1F5F9;
+    --ink-secondary: #CBD5E1;
+    --ink-muted: #94A3B8;
+    --accent-cobalt: #60A5FA;
+    --accent-cobalt-soft: #172554;
+    --accent-cobalt-border: #1E40AF;
+    --semantic-ok: #2DD4BF;
+    --semantic-ok-soft: #042F2E;
+    --semantic-err: #F87171;
+    --semantic-err-soft: #450A0A;
+    --semantic-warn: #FBBF24;
+    --semantic-warn-soft: #451A03;
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+  }
+}
+
+.font-editorial {
+  font-family: 'Source Serif 4', 'Charter', 'Georgia', 'Times New Roman', serif;
+  line-height: 1.65;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@keyframes gentleReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-reveal {
+  animation: gentleReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-reveal {
+    animation: none;
+  }
+}

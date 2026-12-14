@@ -1,0 +1,380 @@
+import { useRef, useState } from 'react';
+import { Cloud, Download, Moon, RefreshCw, Sparkles, Sun, Upload } from 'lucide-react';
+import type { UserSettings, UserState } from '../types/grammar';
+import { exportStateJson, parseImportJson, syncWithSupabase } from '../storage/supabaseSync';
+
+interface SettingsPageProps {
+  state: UserState;
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onReplaceState: (next: UserState) => void;
+}
+
+export function SettingsPage({ state, onUpdateSettings, onReplaceState }: SettingsPageProps) {
+  const [syncing, setSyncing] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleCloudSync = async () => {
+    setSyncing(true);
+    setStatusMsg(null);
+    const res = await syncWithSupabase(state);
+    setSyncing(false);
+    if (res.ok && res.mergedState) {
+      onReplaceState(res.mergedState);
+      setStatusMsg({ type: 'ok', text: res.message });
+    } else {
+      setStatusMsg({ type: 'err', text: res.message });
+    }
+  };
+
+  const handleExport = () => {
+    const json = exportStateJson(state);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `grammar-trainer-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg({ type: 'ok', text: '已导出 JSON 学习进度与自定义题库备份' });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const payload = parseImportJson(text);
+      onReplaceState({
+        ...state,
+        completedNodeIds: payload.completedNodeIds,
+        nodeUpdatedAt: payload.nodeUpdatedAt,
+        schedules: payload.schedules,
+        dailyLogs: payload.dailyLogs,
+        customQuestions: payload.customQuestions ?? state.customQuestions,
+      });
+      setStatusMsg({ type: 'ok', text: '已成功恢复学习进度与错题记录' });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : '导入失败，请检查 JSON 文件',
+      });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[740px] px-4 py-6 sm:py-8 space-y-6">
+      <div>
+        <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+          设置与双端同步
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: 'var(--ink-secondary)' }}>
+          1,100+ 静态全解析题库默认离线零配置可用；如需双端云同步或无限 AI 同考点加练，可按需配置下方两项。
+        </p>
+      </div>
+
+      {/* Study preferences */}
+      <div className="surface-card rounded-2xl p-5 space-y-4">
+        <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+          学习节拍与外观
+        </h2>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium" style={{ color: 'var(--ink-primary)' }}>
+              每日目标题量
+            </div>
+            <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              建议每日 15–25 题（约 15–20 分钟），搭配 40 分钟看书与伴读
+            </div>
+          </div>
+          <select
+            value={state.settings.dailyGoal}
+            onChange={(e) => onUpdateSettings({ dailyGoal: Number(e.target.value) })}
+            className="rounded-lg border px-3 py-2 text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            {[10, 15, 20, 25, 30, 40].map((n) => (
+              <option key={n} value={n}>
+                {n} 题 / 天
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 border-t pt-4"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div>
+            <div className="text-sm font-medium" style={{ color: 'var(--ink-primary)' }}>
+              界面主题
+            </div>
+            <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              白天纸感模式 / 夜间深海护眼模式
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' })
+            }
+            className="inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            {state.settings.theme === 'dark' ? (
+              <>
+                <Sun className="h-4 w-4" />
+                <span>切换浅色纸感</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-4 w-4" />
+                <span>切换深色护眼</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Optional AI infinite drill */}
+      <div className="surface-card rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4" style={{ color: 'var(--accent-cobalt)' }} />
+            <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+              可选：AI 同考点无限加练配置
+            </h2>
+          </div>
+          <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            已沉淀 AI 加练题：{state.customQuestions.length} 道
+          </span>
+        </div>
+
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+          遇到顽固难点觉得本节内置题还不够刷时，填入你自己的 API Key 后，即可在「伴读路线」任意步骤点击「AI +5」实时生成带完整解析的同考点新题（密钥仅保存在你当前浏览器本地）。
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="space-y-1 text-xs">
+            <span style={{ color: 'var(--ink-secondary)' }}>接口类型</span>
+            <select
+              value={state.settings.aiProvider}
+              onChange={(e) => {
+                const provider = e.target.value as 'gemini' | 'openai-compatible';
+                onUpdateSettings({
+                  aiProvider: provider,
+                  aiModel: provider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat',
+                });
+              }}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            >
+              <option value="gemini">Google Gemini API</option>
+              <option value="openai-compatible">OpenAI 兼容接口（DeepSeek / SiliconFlow 等）</option>
+            </select>
+          </label>
+
+          <label className="space-y-1 text-xs">
+            <span style={{ color: 'var(--ink-secondary)' }}>模型名称</span>
+            <input
+              type="text"
+              value={state.settings.aiModel}
+              onChange={(e) => onUpdateSettings({ aiModel: e.target.value })}
+              placeholder={state.settings.aiProvider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat'}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+
+          {state.settings.aiProvider === 'openai-compatible' && (
+            <label className="space-y-1 text-xs sm:col-span-2">
+              <span style={{ color: 'var(--ink-secondary)' }}>API Base URL</span>
+              <input
+                type="url"
+                value={state.settings.aiBaseUrl}
+                onChange={(e) => onUpdateSettings({ aiBaseUrl: e.target.value })}
+                placeholder="https://api.deepseek.com/v1"
+                className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--ink-primary)',
+                }}
+              />
+            </label>
+          )}
+
+          <label className="space-y-1 text-xs sm:col-span-2">
+            <span style={{ color: 'var(--ink-secondary)' }}>API Key</span>
+            <input
+              type="password"
+              value={state.settings.aiApiKey}
+              onChange={(e) => onUpdateSettings({ aiApiKey: e.target.value })}
+              placeholder="填入后自动保存至本地浏览器"
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Supabase Cloud Sync */}
+      <div className="surface-card rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4" style={{ color: 'var(--accent-cobalt)' }} />
+            <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+              Supabase 免费云端双端同步
+            </h2>
+          </div>
+          {state.lastSyncedAt && (
+            <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              上次同步：{new Date(state.lastSyncedAt).toLocaleString()}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="space-y-1 text-xs sm:col-span-2">
+            <span style={{ color: 'var(--ink-secondary)' }}>Supabase Project URL</span>
+            <input
+              type="url"
+              placeholder="https://xxxxx.supabase.co"
+              value={state.settings.supabaseUrl}
+              onChange={(e) => onUpdateSettings({ supabaseUrl: e.target.value })}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+          <label className="space-y-1 text-xs sm:col-span-2">
+            <span style={{ color: 'var(--ink-secondary)' }}>Supabase Anon Public Key</span>
+            <input
+              type="password"
+              placeholder="eyJhbGciOi..."
+              value={state.settings.supabaseAnonKey}
+              onChange={(e) => onUpdateSettings({ supabaseAnonKey: e.target.value })}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span style={{ color: 'var(--ink-secondary)' }}>档案名（双端保持一致）</span>
+            <input
+              type="text"
+              value={state.settings.syncProfileId}
+              onChange={(e) => onUpdateSettings({ syncProfileId: e.target.value })}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span style={{ color: 'var(--ink-secondary)' }}>个人同步口令（建议 12 位以上）</span>
+            <input
+              type="password"
+              placeholder="双端填相同口令"
+              value={state.settings.syncPasscode}
+              onChange={(e) => onUpdateSettings({ syncPasscode: e.target.value })}
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </label>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloudSync}
+          disabled={syncing}
+          className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
+          style={{ backgroundColor: 'var(--accent-cobalt)' }}
+        >
+          <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+          <span>{syncing ? '正在双向合并同步...' : '立即双向同步'}</span>
+        </button>
+
+        {statusMsg && (
+          <p
+            className="text-xs font-medium"
+            style={{
+              color: statusMsg.type === 'ok' ? 'var(--semantic-ok)' : 'var(--semantic-err)',
+            }}
+          >
+            {statusMsg.text}
+          </p>
+        )}
+      </div>
+
+      {/* JSON Backup fallback */}
+      <div className="surface-card rounded-2xl p-5 space-y-3">
+        <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+          离线备份与导入（零依赖兜底）
+        </h2>
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-primary)' }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>导出 JSON 备份</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-primary)' }}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>从 JSON 恢复</span>
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
