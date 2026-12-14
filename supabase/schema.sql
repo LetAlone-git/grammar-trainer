@@ -5,6 +5,9 @@ create table if not exists public.grammar_progress (
   updated_at timestamptz not null default now()
 );
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on table public.grammar_progress to anon, authenticated;
+
 alter table public.grammar_progress enable row level security;
 
 -- 单人自用口令隔离策略：读写需精确匹配 profile_key（由“档案名::长口令”组成，请设置12位以上复杂口令）
